@@ -6,6 +6,7 @@ import {
   BAUD_RATE_OPTIONS,
   CHIP_IDS,
   DEFAULT_CHIP_ID,
+  isPortFreeChipId,
 } from "@/features/firmware-flash/constants";
 import {
   chipManifest,
@@ -535,10 +536,17 @@ export const useFlashStore = defineStore("flash", () => {
 
   function buildFlashJob(kind: OpKind): FlashJobPayload {
     const chipId = rustPluginIdForChip(selectedChipId.value);
+    const port =
+      kind === "authorize"
+        ? selectedSerialPort.value === "auto"
+          ? ""
+          : selectedSerialPort.value
+        : selectedSerialPort.value ||
+          (isPortFreeChipId(selectedChipId.value) ? "auto" : "");
     return {
       mode: kind,
       chipId,
-      port: selectedSerialPort.value,
+      port,
       baudRate:
         kind === "authorize"
           ? selectedAuthBaudRate.value
@@ -801,9 +809,14 @@ export const useFlashStore = defineStore("flash", () => {
 
     // ── 4b. Auto-connect if not manually connected ─────────────────
     if (!connected.value) {
-      appendLog(
-        t("flash.log.autoConnecting", { port: selectedSerialPort.value }),
-      );
+      const connectPort =
+        kind === "authorize"
+          ? selectedSerialPort.value === "auto"
+            ? ""
+            : selectedSerialPort.value
+          : selectedSerialPort.value ||
+            (isPortFreeChipId(selectedChipId.value) ? "auto" : "");
+      appendLog(t("flash.log.autoConnecting", { port: connectPort }));
       await connect();
       if (!connected.value) {
         // connect() failed (port busy etc.) — error already logged
@@ -1084,6 +1097,7 @@ export const useFlashStore = defineStore("flash", () => {
     readStartAddr: readStartAddr.value,
     readEndAddr: readEndAddr.value,
     isTauri: isTauriRuntime(),
+    selectedChipId: selectedChipId.value,
   }));
 
   // Button availability and its visible explanation use the same preflight rules.
@@ -1092,7 +1106,11 @@ export const useFlashStore = defineStore("flash", () => {
       if (busy.value) return t("flash.operationInProgress");
       if (kind !== "authorize" && selectedChipId.value === AUTH_ONLY_CHIP_ID)
         return t("flash.authorizationOnlyChip");
-      if (!selectedSerialPort.value) return t("flash.selectPortFirst");
+      if (
+        !selectedSerialPort.value &&
+        !(isPortFreeChipId(selectedChipId.value) && kind !== "authorize")
+      )
+        return t("flash.selectPortFirst");
       if (
         kind === "authorize" &&
         (!authorizeUuid.value.trim() || !authorizeAuthKey.value.trim())
@@ -1143,6 +1161,7 @@ export const useFlashStore = defineStore("flash", () => {
     operationDisabledReasons,
     CHIP_IDS,
     AUTH_CHIP_IDS,
+    isPortFreeChipId,
     SERIAL_PORT_OPTIONS: serialPortOptions,
     BAUD_RATE_OPTIONS,
     activeTab,

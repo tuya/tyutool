@@ -34,6 +34,8 @@ describe("CHIP_IDS", () => {
     expect(CHIP_IDS).toContain("t2");
     expect(CHIP_IDS).toContain("bk7231n");
     expect(CHIP_IDS).toContain("gd32vw553");
+    expect(CHIP_IDS).toContain("jieli-wl82");
+    expect(CHIP_IDS).toContain("jieli-wl83");
   });
 });
 
@@ -81,6 +83,15 @@ describe("normalizeChipId", () => {
     expect(normalizeChipId("t5")).toBe("t5ai");
     expect(normalizeChipId("T5")).toBe("t5ai");
     expect(normalizeChipId("  T5  ")).toBe("t5ai");
+  });
+
+  it("maps JieLi chip aliases (791/792/wl82/wl83/ac791n/ac792n) to jieli-wl82 / jieli-wl83", () => {
+    for (const alias of ["jieli", "jieli-wl82", "wl82", "ac791", "AC791N", "791"]) {
+      expect(normalizeChipId(alias)).toBe("jieli-wl82");
+    }
+    for (const alias of ["jieli-wl83", "WL83", "ac792", "AC792N", "792"]) {
+      expect(normalizeChipId(alias)).toBe("jieli-wl83");
+    }
   });
 
   it("passes through ids that need no remap, preserving case", () => {

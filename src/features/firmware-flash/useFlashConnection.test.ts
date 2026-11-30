@@ -218,6 +218,20 @@ describe("useFlashConnection", () => {
     expect(pm.currentOwner("/dev/ttyUSB0")).toBe("flash");
   });
 
+  it("connect skips serial check_port_available_cmd for JieLi USB auto port", async () => {
+    const { deps, connected, selectedSerialPort, selectedChipId } = makeDeps();
+    selectedChipId.value = "jieli-wl82";
+    selectedSerialPort.value = "auto";
+    const c = useFlashConnection(deps);
+    await c.connect();
+    expect(invoke).not.toHaveBeenCalledWith(
+      "check_port_available_cmd",
+      expect.anything(),
+    );
+    expect(connected.value).toBe(true);
+    expect(usePortManagerStore().currentOwner("auto")).toBe("flash");
+  });
+
   it("connect (Tauri) aborts when the port is reported busy", async () => {
     invoke.mockResolvedValue({
       available: false,
@@ -338,6 +352,17 @@ describe("useFlashConnection", () => {
     await c.deviceReset();
     expect(invoke).toHaveBeenCalledWith("device_reset_cmd", {
       args: { port: "/dev/ttyUSB0", chipId: expect.any(String) },
+    });
+  });
+
+  it("deviceReset (Tauri) routes JieLi USB reset with auto port without COM port", async () => {
+    const { deps, selectedSerialPort, selectedChipId } = makeDeps();
+    selectedChipId.value = "jieli-wl83";
+    selectedSerialPort.value = "";
+    const c = useFlashConnection(deps);
+    await c.deviceReset();
+    expect(invoke).toHaveBeenCalledWith("device_reset_cmd", {
+      args: { port: "auto", chipId: "JIELI-WL83" },
     });
   });
 

@@ -7,6 +7,8 @@ export const CHIP_IDS = [
   "esp32p4",
   "esp32s3",
   "gd32vw553",
+  "jieli-wl82",
+  "jieli-wl83",
   "ln882h",
   "rtl8711daf",
   "t1",
@@ -27,10 +29,36 @@ export type ChipId = (typeof CHIP_IDS)[number];
  *  rewritten. Other inputs pass through unchanged so case-sensitive callers
  *  (e.g. `chipManifest("OTHER")` correctly throwing "Unknown chip") keep the
  *  same contract they had before the alias was introduced. */
+const JIELI_WL82_ALIASES = new Set([
+  "jieli",
+  "jieli-wl82",
+  "wl82",
+  "ac791",
+  "ac791n",
+  "791",
+]);
+
+const JIELI_WL83_ALIASES = new Set([
+  "jieli-wl83",
+  "wl83",
+  "ac792",
+  "ac792n",
+  "792",
+]);
+
 export function normalizeChipId(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed === "t5" || trimmed === "T5") return "t5ai";
+  const lower = trimmed.toLowerCase();
+  if (JIELI_WL82_ALIASES.has(lower)) return "jieli-wl82";
+  if (JIELI_WL83_ALIASES.has(lower)) return "jieli-wl83";
   return trimmed;
+}
+
+export function isPortFreeChipId(chipId?: string | null): boolean {
+  if (!chipId) return false;
+  const id = normalizeChipId(chipId);
+  return id === "jieli-wl82" || id === "jieli-wl83";
 }
 
 /**

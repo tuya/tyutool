@@ -1,4 +1,5 @@
 import { i18n } from "@/i18n";
+import { isPortFreeChipId } from "@/features/firmware-flash/constants";
 import { validateAddrRange } from "@/features/firmware-flash/hex";
 import type { OpKind } from "@/features/firmware-flash/types";
 
@@ -25,6 +26,7 @@ export interface ValidateOperationInput {
   readStartAddr: string;
   readEndAddr: string;
   isTauri: boolean;
+  selectedChipId?: string;
 }
 
 export interface ValidationFailure {
@@ -96,7 +98,12 @@ export function validateOperation(
       return { message: msg, logLine: t("flash.err.withMsg", { msg }) };
     }
   }
-  if (!input.selectedSerialPort) {
+  const isPortFreeChip = isPortFreeChipId(input.selectedChipId);
+  const needsSerialPort = !isPortFreeChip || kind === "authorize";
+  if (
+    needsSerialPort &&
+    (!input.selectedSerialPort || input.selectedSerialPort === "auto")
+  ) {
     return {
       message: t("flash.err.deviceDisconnected"),
       logLine: t("flash.err.deviceDisconnectedLog"),
