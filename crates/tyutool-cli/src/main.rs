@@ -104,12 +104,25 @@ enum Commands {
     },
     /// Dump raw USB/serial metadata for cross-OS survey (JSON).
     UsbPortSurvey,
-    /// Hardware-reset the device via DTR/RTS (UART)
-    Reset {
-        /// Serial port (default: first available)
+    /// Probe target device info (Chip ID, Flash ID, Flash UUID)
+    #[command(visible_alias = "info")]
+    Probe {
+        /// Target port (optional for USB devices like JieLi)
         #[arg(short = 'p', long = "port")]
         port: Option<String>,
-        /// Chip id: Beken uses the same DTR/RTS pulse as flash handshake (bk7231n/t2 vs t5ai/t3/t1/t9); ESP32* uses espflash hard_reset
+        /// Uart baud rate
+        #[arg(short = 'b', long = "baud")]
+        baud: Option<u32>,
+        /// Soc name
+        #[arg(short = 'd', long = "device", default_value = "jieli", value_parser = chip_value_parser())]
+        device: String,
+    },
+    /// Hardware-reset the device via DTR/RTS (UART) or USB protocol
+    Reset {
+        /// Serial port (default: first available; optional for USB chips like JieLi)
+        #[arg(short = 'p', long = "port")]
+        port: Option<String>,
+        /// Chip id: Beken uses the same DTR/RTS pulse as flash handshake (bk7231n/t2 vs t5ai/t3/t1/t9); ESP32* uses espflash hard_reset; JieLi uses USB/protocol reset
         #[arg(short = 'd', long = "device", default_value = "bk7231n", value_parser = chip_value_parser())]
         device: String,
     },
@@ -223,17 +236,22 @@ const SUPPORTED_DEVICES: &[&str] = &[
     "esp32c6",
     "esp32p4",
     "esp32s3",
+    "jieli",
+    "jieli-wl82",
+    "jieli-wl83",
 ];
 
 fn chip_value_parser() -> impl TypedValueParser<Value = String> {
     // Lowercase first so --device T5AI / T5 / t5AI etc. all work.
     // Legacy `t5` (any case) maps to `t5ai` for backwards compatibility.
+    // JieLi board/CPU aliases map to explicit `jieli-wl82` / `jieli-wl83` platforms.
     StringValueParser::new().try_map(|s| {
         let lower = s.to_ascii_lowercase();
-        let canonical = if lower == "t5" {
-            "t5ai".to_string()
-        } else {
-            lower
+        let canonical = match lower.as_str() {
+            "t5" => "t5ai".to_string(),
+            "wl82" | "ac791" | "ac791n" | "791" => "jieli-wl82".to_string(),
+            "wl83" | "ac792" | "ac792n" | "792" => "jieli-wl83".to_string(),
+            _ => lower,
         };
         if SUPPORTED_DEVICES.contains(&canonical.as_str()) {
             Ok(canonical)
@@ -258,8 +276,13 @@ fn default_baud(device: &str) -> u32 {
         "gd32vw553" => 2000000,
         // An entry of the boot ROM's BAUDSET table; the loader is told this rate too.
         "rtl8711daf" => 1500000,
+        "jieli" | "jieli-wl82" | "jieli-wl83" => 921600,
         _ => 921600,
     }
+}
+
+fn is_port_optional_chip(device: &str) -> bool {
+    normalize_chip_id(device).starts_with("JIELI")
 }
 
 // Must stay in sync with `defaultLogBaudRate` in
@@ -704,15 +727,83 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", serde_json::to_string_pretty(&rows)?);
         }
         Commands::Reset { port, device } => {
-            let port = match port {
-                Some(p) => p,
-                None => choose_port()?,
-            };
             let chip_id = normalize_chip_id(&device);
-            log::info!("[cli] reset port={} chip={}", port, chip_id);
-            device_reset_dtr_rts(&port, &chip_id)
-                .map_err(|e| -> Box<dyn std::error::Error> { e.to_string().into() })?;
-            log::info!("Device reset (DTR/RTS) completed on {}", port);
+            if chip_id.starts_with("JIELI") && (port.is_none() || port.as_deref() == Some("auto")) {
+                log::info!("[cli] reset jieli via USB");
+                tyutool_core::plugins::jieli::run_reset(None, None)
+                    .map_err(|e| -> Box<dyn std::error::Error> { e.to_string().into() })?;
+                eprintln!("Device reset completed via JieLi USB");
+            } else {
+                let port = match port {
+                    Some(p) => p,
+                    None => choose_port()?,
+                };
+                log::info!("[cli] reset port={} chip={}", port, chip_id);
+                if chip_id.starts_with("JIELI") {
+                    // Try protocol reset over serial. If device is in app mode and unacknowledged,
+                    // fall back to hardware DTR/RTS pulse (common for dev boards with CH343/CH340).
+                    match tyutool_core::plugins::jieli::run_reset(Some(&port), None) {
+                        Ok(()) => {
+                            eprintln!("Device reset completed on {} (protocol reset)", port);
+                        }
+                        Err(proto_err) => {
+                            log::warn!(
+                                "JieLi protocol reset unacknowledged on {}: {}. Attempting hardware DTR/RTS pulse...",
+                                port,
+                                proto_err
+                            );
+                            match device_reset_dtr_rts(&port, &chip_id) {
+                                Ok(()) => {
+                                    eprintln!(
+                                        "Device reset completed on {} (hardware DTR/RTS pulse; protocol reset was unacknowledged)",
+                                        port
+                                    );
+                                    eprintln!(
+                                        "Note: On some development boards (e.g. AC791 DevKitBoard), CH343 DTR/RTS lines are not wired to chip reset. If device did not restart, please reset via USB ('tyutool reset -d jieli') or manual RST button."
+                                    );
+                                }
+                                Err(hw_err) => {
+                                    return Err(format!(
+                                        "Device reset failed on {}: protocol reset error ({}); hardware reset error ({})\n\
+                                         Note: On AC791 DevKitBoard, DTR/RTS is not connected to reset and application firmware does not listen to serial commands. Use USB reset ('tyutool reset -d jieli') or manual RST button.",
+                                        port, proto_err, hw_err
+                                    )
+                                    .into());
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    device_reset_dtr_rts(&port, &chip_id)
+                        .map_err(|e| -> Box<dyn std::error::Error> { e.to_string().into() })?;
+                    log::info!("Device reset (DTR/RTS) completed on {}", port);
+                }
+            }
+        }
+        Commands::Probe { device, port, baud } => {
+            let chip_id = normalize_chip_id(&device);
+            if chip_id.starts_with("JIELI") {
+                log::info!("[cli] probe jieli port={:?} baud={:?}", port, baud);
+                let info = tyutool_core::plugins::jieli::run_probe(
+                    port.as_deref(),
+                    baud,
+                    Some(&device),
+                )
+                .map_err(|e| -> Box<dyn std::error::Error> {
+                    if port.is_none() {
+                        format!(
+                            "{}\nHint: If your device is connected via USB-to-UART serial adapter (e.g. CH343/CH340), specify --port <PORT> (e.g. tyutool probe -p COM8).",
+                            e
+                        )
+                        .into()
+                    } else {
+                        e.to_string().into()
+                    }
+                })?;
+                print!("{}", info);
+            } else {
+                return Err(format!("Device probe not supported yet for chip '{}'", device).into());
+            }
         }
         Commands::Update { check, source } => {
             log::info!("[cli] update check={} source={:?}", check, source);
@@ -790,6 +881,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let start = start.unwrap_or_else(|| default_start(&device));
             let port = match port {
                 Some(p) => p,
+                None if is_port_optional_chip(&device) => "auto".to_string(),
                 None => choose_port()?,
             };
             let end = match end {
@@ -825,6 +917,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let start = start.unwrap_or_else(|| default_start(&device));
             let port = match port {
                 Some(p) => p,
+                None if is_port_optional_chip(&device) => "auto".to_string(),
                 None => choose_port()?,
             };
             let start_val = parse_hex_addr(&start)?;
@@ -858,6 +951,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let start = start.unwrap_or_else(|| default_start(&device));
             let port = match port {
                 Some(p) => p,
+                None if is_port_optional_chip(&device) => "auto".to_string(),
                 None => choose_port()?,
             };
             let start_val = parse_hex_addr(&start)?;
@@ -930,6 +1024,53 @@ mod tests {
     }
 
     #[test]
+    fn cli_jieli_write_does_not_require_port_flag() {
+        let cli = Cli::try_parse_from(["tyutool", "write", "--device", "jieli", "--file", "x.bin"])
+            .unwrap();
+        match cli.command {
+            Commands::Write { device, port, .. } => {
+                assert_eq!(device, "jieli");
+                assert_eq!(port, None);
+            }
+            _ => panic!("expected Commands::Write"),
+        }
+    }
+
+    #[test]
+    fn cli_jieli_reset_does_not_require_port_flag() {
+        let cli = Cli::try_parse_from(["tyutool", "reset", "--device", "jieli"]).unwrap();
+        match cli.command {
+            Commands::Reset { device, port } => {
+                assert_eq!(device, "jieli");
+                assert_eq!(port, None);
+            }
+            _ => panic!("expected Commands::Reset"),
+        }
+    }
+
+    #[test]
+    fn cli_probe_command_parses_flags() {
+        let cli = Cli::try_parse_from(["tyutool", "probe", "--device", "wl82"]).unwrap();
+        match cli.command {
+            Commands::Probe { device, port, baud } => {
+                assert_eq!(device, "jieli-wl82");
+                assert_eq!(port, None);
+                assert_eq!(baud, None);
+            }
+            _ => panic!("expected Commands::Probe"),
+        }
+
+        let cli2 = Cli::try_parse_from(["tyutool", "info", "-d", "wl83", "-p", "COM3"]).unwrap();
+        match cli2.command {
+            Commands::Probe { device, port, .. } => {
+                assert_eq!(device, "jieli-wl83");
+                assert_eq!(port, Some("COM3".to_string()));
+            }
+            _ => panic!("expected Commands::Probe"),
+        }
+    }
+
+    #[test]
     fn cli_accepts_legacy_t5_device_and_resolves_to_t5ai() {
         // Input is lowercased before matching, so all case variants are accepted.
         // Legacy `t5` (any case) resolves to the canonical `t5ai`.
@@ -972,6 +1113,17 @@ mod tests {
             ("ESP32C6", "esp32c6"),
             ("ESP32P4", "esp32p4"),
             ("ESP32S3", "esp32s3"),
+            ("JIELI", "jieli"),
+            ("JieLi", "jieli"),
+            ("jieli-wl82", "jieli-wl82"),
+            ("JIELI-WL83", "jieli-wl83"),
+            ("WL82", "jieli-wl82"),
+            ("wl83", "jieli-wl83"),
+            ("AC791N", "jieli-wl82"),
+            ("AC792N", "jieli-wl83"),
+            ("ac792", "jieli-wl83"),
+            ("791", "jieli-wl82"),
+            ("792", "jieli-wl83"),
         ];
         for (input, canonical) in cases {
             let cli = Cli::try_parse_from([
@@ -1007,6 +1159,7 @@ mod tests {
         assert_eq!(default_baud("esp32s3"), 460800);
         assert_eq!(default_baud("bk7231n"), 921600);
         assert_eq!(default_baud("t5ai"), 921600);
+        assert_eq!(default_baud("jieli"), 921600);
     }
 
     #[test]

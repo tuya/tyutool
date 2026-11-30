@@ -7,7 +7,10 @@ import { rLog } from "@/utils/log";
 import { wsTransport } from "@/transport/ws-transport";
 import { usePortManagerStore } from "@/stores/port-manager";
 import { rustPluginIdForChip } from "@/features/firmware-flash/chip-manifests";
-import { SERIAL_PORT_OPTIONS } from "@/features/firmware-flash/constants";
+import {
+  isPortFreeChipId,
+  SERIAL_PORT_OPTIONS,
+} from "@/features/firmware-flash/constants";
 import {
   formatSerialPortLabel,
   tuyaDualSerialHoverTooltip,
@@ -94,7 +97,11 @@ export function useFlashConnection(deps: FlashConnectionDeps) {
           .map((p) => `${p.path}:${p.portRole ?? ""}:${p.usbInterface ?? ""}`)
           .join(",");
 
-        if (ports.length > 0) {
+        if (isPortFreeChipId(deps.selectedChipId.value)) {
+          if (!deps.selectedSerialPort.value.trim()) {
+            deps.selectedSerialPort.value = "auto";
+          }
+        } else if (ports.length > 0) {
           const exists = ports.some(
             (p) => p.path === deps.selectedSerialPort.value,
           );
@@ -150,7 +157,11 @@ export function useFlashConnection(deps: FlashConnectionDeps) {
         const fingerprint = ports
           .map((p) => `${p.path}:${p.portRole ?? ""}:${p.usbInterface ?? ""}`)
           .join(",");
-        if (ports.length > 0) {
+        if (isPortFreeChipId(deps.selectedChipId.value)) {
+          if (!deps.selectedSerialPort.value.trim()) {
+            deps.selectedSerialPort.value = "auto";
+          }
+        } else if (ports.length > 0) {
           const exists = ports.some(
             (p) => p.path === deps.selectedSerialPort.value,
           );
@@ -185,17 +196,24 @@ export function useFlashConnection(deps: FlashConnectionDeps) {
   }
 
   async function connect(): Promise<void> {
-    const port = deps.selectedSerialPort.value;
+    const rawPort = deps.selectedSerialPort.value.trim();
+    const isUsbPortFree =
+      isPortFreeChipId(deps.selectedChipId.value) &&
+      (!rawPort || rawPort.toLowerCase() === "auto");
+    const port = isUsbPortFree ? "auto" : rawPort;
     if (!port) {
       deps.appendLog(t("flash.log.noPortsFound"));
       return;
+    }
+    if (isUsbPortFree && deps.selectedSerialPort.value !== "auto") {
+      deps.selectedSerialPort.value = "auto";
     }
     const pm = usePortManagerStore();
     const currentOwner = pm.currentOwner(port);
     const preemptingInAppOwner =
       currentOwner !== null && currentOwner !== "flash";
 
-    if (isTauriRuntime() && !preemptingInAppOwner) {
+    if (isTauriRuntime() && !isUsbPortFree && !preemptingInAppOwner) {
       try {
         const { invoke } = await import("@tauri-apps/api/core");
         const result = await invoke<{
@@ -261,28 +279,29 @@ export function useFlashConnection(deps: FlashConnectionDeps) {
   }
 
   async function deviceReset(): Promise<void> {
-    if (!deps.selectedSerialPort.value.trim() || deps.busy.value) {
+    const rawPort = deps.selectedSerialPort.value.trim();
+    const isUsbPortFree =
+      isPortFreeChipId(deps.selectedChipId.value) &&
+      (!rawPort || rawPort.toLowerCase() === "auto");
+    if ((!isUsbPortFree && !rawPort) || deps.busy.value) {
       return;
     }
+    const port = isUsbPortFree ? "auto" : rawPort;
     const chipId = rustPluginIdForChip(deps.selectedChipId.value);
     try {
       if (isTauriRuntime()) {
         const { invoke } = await import("@tauri-apps/api/core");
         await invoke("device_reset_cmd", {
           args: {
-            port: deps.selectedSerialPort.value,
+            port,
             chipId,
           },
         });
       } else {
-        await wsTransport.deviceReset(deps.selectedSerialPort.value, chipId);
+        await wsTransport.deviceReset(port, chipId);
       }
-      deps.appendLog(
-        t("flash.log.deviceResetOk", { port: deps.selectedSerialPort.value }),
-      );
-      rLog.info(
-        `[Flash] Device reset (DTR/RTS) on ${deps.selectedSerialPort.value}`,
-      );
+      deps.appendLog(t("flash.log.deviceResetOk", { port }));
+      rLog.info(`[Flash] Device reset on ${port}`);
     } catch (e) {
       const raw = e instanceof Error ? e.message : String(e);
       if (raw.includes("unknown variant") && raw.includes("device_reset")) {

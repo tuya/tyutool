@@ -1,0 +1,4 @@
+JieLi WL82 (AC791N) vendor flash/boot bundle (RAM loader + uboot.boot + cfg_tool.bin).
+
+JLB1 bundle format: [4B magic 'JLB1'][u32 LE loader_len=31232][u32 LE uboot_len=14488][u32 LE cfg_tool_len=383] + payloads.
+46119 bytes total. The 1.0.0 above is tyutool's own asset version, not the vendor's.

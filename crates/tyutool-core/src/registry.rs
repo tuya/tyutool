@@ -7,8 +7,8 @@ use crate::job::{FlashJob, FlashMode};
 use crate::plugin::FlashPlugin;
 use crate::plugins::{
     Bk7231nPlugin, Esp32Plugin, Esp32c3Plugin, Esp32c6Plugin, Esp32p4Plugin, Esp32s3Plugin,
-    Gd32vw553Plugin, Ln882hPlugin, Rtl8711dafPlugin, T1Plugin, T2Plugin, T3Plugin, T5AIPlugin,
-    T9Plugin,
+    Gd32vw553Plugin, JieliPlugin, Ln882hPlugin, Rtl8711dafPlugin, T1Plugin, T2Plugin, T3Plugin,
+    T5AIPlugin, T9Plugin,
 };
 
 /// Canonicalize a user-supplied chip id: trim, upper-case, and rewrite legacy
@@ -19,6 +19,8 @@ pub fn normalize_chip_id(raw: &str) -> String {
     let key = raw.trim().to_ascii_uppercase();
     match key.as_str() {
         "T5" => "T5AI".to_string(),
+        "WL82" | "AC791" | "AC791N" | "791" => "JIELI-WL82".to_string(),
+        "WL83" | "AC792" | "AC792N" | "792" => "JIELI-WL83".to_string(),
         _ => key,
     }
 }
@@ -68,6 +70,12 @@ impl FlashPluginRegistry {
         log::debug!("Registered flash plugin: GD32VW553");
         plugins.insert("RTL8711DAF".to_string(), Arc::new(Rtl8711dafPlugin));
         log::debug!("Registered flash plugin: RTL8711DAF");
+        plugins.insert("JIELI".to_string(), Arc::new(JieliPlugin));
+        log::debug!("Registered flash plugin: JIELI");
+        plugins.insert("JIELI-WL82".to_string(), Arc::new(JieliPlugin));
+        log::debug!("Registered flash plugin: JIELI-WL82");
+        plugins.insert("JIELI-WL83".to_string(), Arc::new(JieliPlugin));
+        log::debug!("Registered flash plugin: JIELI-WL83");
 
         // A fake device in the default registry, so `run_job` — and therefore
         // every frontend, unchanged — can drive a job that behaves like
@@ -230,6 +238,14 @@ mod tests {
         assert_eq!(normalize_chip_id("T5"), "T5AI");
         assert_eq!(normalize_chip_id("t5"), "T5AI");
         assert_eq!(normalize_chip_id("  T5  "), "T5AI");
+        assert_eq!(normalize_chip_id("wl82"), "JIELI-WL82");
+        assert_eq!(normalize_chip_id("WL83"), "JIELI-WL83");
+        assert_eq!(normalize_chip_id("ac791n"), "JIELI-WL82");
+        assert_eq!(normalize_chip_id("AC792N"), "JIELI-WL83");
+        assert_eq!(normalize_chip_id("791"), "JIELI-WL82");
+        assert_eq!(normalize_chip_id("792"), "JIELI-WL83");
+        assert_eq!(normalize_chip_id("jieli-wl82"), "JIELI-WL82");
+        assert_eq!(normalize_chip_id("jieli-wl83"), "JIELI-WL83");
     }
 
     #[test]
@@ -281,6 +297,10 @@ mod tests {
         assert!(r.get("LN882H").is_ok());
         assert!(r.get("rtl8711daf").is_ok());
         assert!(r.get("RTL8711DAF").is_ok());
+        assert!(r.get("jieli").is_ok());
+        assert!(r.get("JIELI").is_ok());
+        assert!(r.get("wl82").is_ok());
+        assert!(r.get("WL83").is_ok());
         assert!(r.get("unknown").is_err());
     }
 
@@ -288,9 +308,8 @@ mod tests {
     fn list_chip_ids_only_real_plugins() {
         let r = FlashPluginRegistry::new();
         let ids = r.list_chip_ids();
-        // The 14 real chips, plus the fake device when `mock-chip` is on. Any
-        // other entry means something got registered that should not have been.
-        let expected = if cfg!(feature = "mock-chip") { 15 } else { 14 };
+        // The 17 real chip entries (including jieli/jieli-wl82/jieli-wl83 and rtl8711daf), plus the fake device when `mock-chip` is on.
+        let expected = if cfg!(feature = "mock-chip") { 18 } else { 17 };
         assert_eq!(ids.len(), expected, "unexpected registry contents: {ids:?}");
         assert!(ids.contains(&"BK7231N".to_string()));
         assert!(ids.contains(&"T2".to_string()));
@@ -306,6 +325,7 @@ mod tests {
         assert!(ids.contains(&"LN882H".to_string()));
         assert!(ids.contains(&"GD32VW553".to_string()));
         assert!(ids.contains(&"RTL8711DAF".to_string()));
+        assert!(ids.contains(&"JIELI".to_string()));
     }
 
     #[test]

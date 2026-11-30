@@ -20,16 +20,23 @@ const authBaudSelectVal = computed({
 });
 
 const serialPortOptions = computed<TySelectOption[]>(() => {
-  if (ctx.SERIAL_PORT_OPTIONS.length === 0) {
-    return [
-      { value: "", label: t("flash.noPortsPlaceholder"), disabled: true },
-    ];
-  }
-  return ctx.SERIAL_PORT_OPTIONS.map((p) => ({
+  const realPorts: TySelectOption[] = ctx.SERIAL_PORT_OPTIONS.map((p) => ({
     value: p.value,
     label: p.label,
     ...(p.optionTooltip ? { optionTooltip: p.optionTooltip } : {}),
   }));
+  if (ctx.isPortFreeChipId(ctx.selectedChipId) && !isAuthTab.value) {
+    return [
+      { value: "auto", label: "USB Mass Storage (Auto)" },
+      ...realPorts,
+    ];
+  }
+  if (realPorts.length === 0) {
+    return [
+      { value: "", label: t("flash.noPortsPlaceholder"), disabled: true },
+    ];
+  }
+  return realPorts;
 });
 
 const standardBaudOptions = computed<TySelectOption[]>(() =>
@@ -47,7 +54,15 @@ const chipOptions = computed<TySelectOption[]>(() =>
 );
 
 const serialPortValue = computed({
-  get: () => ctx.selectedSerialPort,
+  get: () => {
+    if (ctx.isPortFreeChipId(ctx.selectedChipId)) {
+      if (isAuthTab.value) {
+        return ctx.selectedSerialPort === "auto" ? "" : ctx.selectedSerialPort;
+      }
+      return ctx.selectedSerialPort || "auto";
+    }
+    return ctx.selectedSerialPort;
+  },
   set: (val: string) => {
     ctx.selectedSerialPort = val;
   },
@@ -56,7 +71,14 @@ const serialPortValue = computed({
 const chipValue = computed({
   get: () => ctx.selectedChipId,
   set: (val: string) => {
+    const wasPortFree = ctx.isPortFreeChipId(ctx.selectedChipId);
+    const willBePortFree = ctx.isPortFreeChipId(val);
     ctx.selectedChipId = val;
+    if (!wasPortFree && willBePortFree && !isAuthTab.value) {
+      ctx.selectedSerialPort = "auto";
+    } else if (wasPortFree && !willBePortFree && ctx.selectedSerialPort === "auto") {
+      ctx.selectedSerialPort = ctx.SERIAL_PORT_OPTIONS[0]?.value ?? "";
+    }
   },
 });
 </script>

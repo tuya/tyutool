@@ -544,6 +544,11 @@ pub(crate) fn device_reset_serial_port(
 /// - **RTL8711DAF**: the `BekenBk` RTS pulse (RTS wired to CHIP_EN, as in Realtek's
 ///   `Reset.cfg`) — the same reset its flash plugin falls back to for download-mode entry.
 pub fn device_reset_dtr_rts(port: &str, chip_id: &str) -> Result<(), FlashError> {
+    if crate::registry::normalize_chip_id(chip_id).starts_with("JIELI")
+        && (port.trim().is_empty() || port.trim().eq_ignore_ascii_case("auto"))
+    {
+        return crate::plugins::jieli::run_reset(None, None);
+    }
     let mut handle = serialport::new(port, 115_200)
         .timeout(Duration::from_millis(500))
         .open()

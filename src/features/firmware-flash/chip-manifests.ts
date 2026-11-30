@@ -189,6 +189,28 @@ export const CHIP_MANIFEST: Record<ChipId, ChipManifest> = {
       fullChip: { start: "0x00000000", end: "0x00400000" },
     },
   },
+  "jieli-wl82": {
+    rustPluginId: "JIELI-WL82",
+    defaultBaudRate: 921600,
+    defaultAuthBaudRate: 115200,
+    defaultLogBaudRate: 115200,
+    flashSize: "0x00800000", // 8 MiB
+    eraseRequires4KAlignment: true,
+    erasePresets: {
+      fullChip: { start: "0x00000000", end: "0x007FFFFF" },
+    },
+  },
+  "jieli-wl83": {
+    rustPluginId: "JIELI-WL83",
+    defaultBaudRate: 921600,
+    defaultAuthBaudRate: 115200,
+    defaultLogBaudRate: 115200,
+    flashSize: "0x00800000", // 8 MiB
+    eraseRequires4KAlignment: true,
+    erasePresets: {
+      fullChip: { start: "0x00000000", end: "0x007FFFFF" },
+    },
+  },
   ln882h: {
     rustPluginId: "LN882H",
     defaultBaudRate: 115200,
