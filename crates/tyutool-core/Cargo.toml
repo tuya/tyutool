@@ -108,4 +108,4 @@ windows-sys = { version = "0.61", optional = true, features = ["Win32_Devices_De
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation-sys = { version = "0.8", optional = true }
-io-kit-sys = { version = "0.4", optional = true }
+io-kit-sys = { version = "0.5", optional = true }
