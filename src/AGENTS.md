@@ -20,7 +20,14 @@
 
 **Runtime detection:** import `isTauriRuntime` from `@/runtime`, not from feature modules.
 
-**IPC types:** flash progress/job payloads are in `features/firmware-flash/flash-ipc-types.ts` (mirrors Rust types).
+The `@` alias resolves to `src/` in Vite and Vitest. Use kebab-case for feature directories and ordinary TypeScript files, camelCase for `use*` and `*State` modules, and PascalCase for Vue components.
+
+Page features follow the existing route and `<Name>Page.vue` structure. Follow nearby patterns for `components/`, domain types, constants, utilities, and composables. Shared-logic features such as `serial-port-indicators` have no route and contain only the modules they use.
+
+## Firmware flash
+
+- `features/firmware-flash/chip-manifests.ts` owns per-chip UI defaults and constraints, including baud rate, flash size, erase presets, and sector alignment. `rustPluginId` maps each `ChipId` to the Rust registry key.
+- The auth-only chip (`AUTH_ONLY_CHIP_ID = "other"`, `rustPluginId = "OTHER"`) uses `FlashMode::Authorize`, which bypasses the plugin registry. Keep flash, erase, and read disabled for it.
 
 ## Vue components
 
@@ -47,6 +54,7 @@
 
 - Each feature's domain types are consolidated in `features/<name>/types.ts`
 - Types that mirror Rust backend types must include a comment indicating the mirror relationship (`// Mirrors tyutool_core::serial_debug::DebugConfig`)
+- `FlashJob`, `FlashMode`, `FlashSegment`, and `AuthStorage` are generated into `src/bindings/` from the Rust types in core's `job.rs` and `authorize.rs`. `features/firmware-flash/flash-ipc-types.ts` re-exports the existing payload names. Other payloads such as `FlashEvent` and serial-debug types are maintained by hand. Update this guidance as families move to generation.
 
 ## i18n
 
@@ -58,4 +66,10 @@
 ## UI parity: web vs Tauri
 
 - The UI must look and behave identically in `dev:web` and `tauri:dev`; any visible difference is a bug.
+- Dynamically import `@tauri-apps/api/*` and `@tauri-apps/plugin-store` with `await import(...)`. Guard Tauri-only code with `isTauriRuntime()`. Browser mode uses `transport/ws-transport.ts` for its backend calls.
 - `TySelect` displays `placeholder` (default `'—'`) when no option matches `modelValue`. If you render a disabled placeholder option with `value: ''`, also bind `:placeholder` to the same text — otherwise the button shows `'—'` whenever `modelValue` is a non-empty string that doesn't match any real option.
+
+## Tests
+
+- Use colocated `<stem>.test.ts` files with the same stem as the source. Pure logic requires unit tests. Test components and stores as needed.
+- Check for an existing test file before creating one and extend it when present. The default Vitest environment is Node without a DOM. If tests need a different `@vitest-environment`, put them in `<stem>.<scope>.test.ts` and explain the environment requirement in a header comment.
