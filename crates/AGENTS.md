@@ -1,5 +1,9 @@
 # Rust Core Conventions (crates/)
 
+Use snake_case for Rust filenames. Keep a module in one file until it needs multiple files, then use a directory with `mod.rs`.
+
+Keep the shared serial-debug chunk bridge in core's `serial_debug_bridge.rs` for `tyutool-serve` and `src-tauri`. The batch-auth row allocator and batch-slot orchestration live in core's `batch_auth.rs` and `batch_slot.rs` behind the `excel` feature.
+
 ## FlashPlugin system
 
 - Each chip family implements the `FlashPlugin` trait (`crates/tyutool-core/src/plugin.rs`)
