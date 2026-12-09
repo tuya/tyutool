@@ -97,8 +97,8 @@ ts-rs = { version = "12", optional = true }
 # Downloads the RAM loader assets; see the `download` feature. rustls rather than
 # native-tls so the CLI's musl builds keep working, matching tyutool-cli's own copy.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking"], optional = true }
-calamine = { version = "0.37", features = ["dates"], optional = true }
-rust_xlsxwriter = { version = "0.99", optional = true }
+calamine = { version = "0.38", features = ["dates"], optional = true }
+rust_xlsxwriter = { version = "0.105", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { version = "0.2", optional = true }
@@ -108,4 +108,4 @@ windows-sys = { version = "0.61", optional = true, features = ["Win32_Devices_De
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation-sys = { version = "0.8", optional = true }
-io-kit-sys = { version = "0.4", optional = true }
+io-kit-sys = { version = "0.5", optional = true }
