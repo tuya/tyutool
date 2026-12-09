@@ -114,7 +114,7 @@
         <li><strong>By address</strong>: enter start and end addresses (hex); the UI <strong>validates alignment live</strong>.</li>
         <li><strong>Advanced — erase presets</strong>: per-chip predefined ranges, as shown in the <a href="#chip">chip manifest table</a> above (<code>authInfo</code> / <code>fullChipNoRf</code> / <code>fullChip</code> — not every chip has all of them).</li>
       </ul>
-      <p>The T1 firmware erase preset ends at <code>0x001E0000</code> (exclusive), preserving the tail of flash that contains device data and RF calibration. To erase T1 authorization data, use a range from the module's firmware partition table.</p>
+      <p>The T1 firmware erase preset ends at <code>0x001D8000</code> (exclusive), before the known key-value storage and RF calibration regions. To erase T1 authorization data, use a range from the module's firmware partition table.</p>
       <p>Erase preset kinds:</p>
       <table>
         <thead><tr><th>Preset kind</th><th>Meaning</th></tr></thead>

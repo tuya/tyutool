@@ -47,12 +47,12 @@ describe("CHIP_MANIFEST", () => {
     }
   });
 
-  it("uses the 2 MiB T1 map and preserves both known RF locations", () => {
+  it("uses the 2 MiB T1 map and stops firmware erase before KVS and RF data", () => {
     const t1 = chipManifest("t1");
     expect(t1.flashSize).toBe("0x00200000");
     expect(t1.erasePresets.fullChipNoRf).toMatchObject({
       start: "0x00000000",
-      end: "0x001E0000",
+      end: "0x001D8000",
     });
     expect(t1.erasePresets.authInfo).toBeUndefined();
   });

@@ -325,7 +325,7 @@ tyutool erase -d t5ai -p COM3 -s 0x0 -l 0x7FE000
 tyutool erase -d bk7231n -p /dev/ttyUSB0 -s 0x1EE000 -l 0x12000
 ```
 
-For Beken chips, `erase` rejects a sector-aligned range past the flash capacity when the flash ID is recognized. The GUI's T1 firmware erase preset ends at the exclusive address `0x001E0000` to preserve the device data and known RF calibration sectors in the flash tail. The CLI's default erase length is 2 MiB, which covers the entire T1-U-HL flash. To match the GUI preset, use `erase -d t1 -s 0x0 -l 0x001E0000`.
+For Beken chips, `erase` rejects a sector-aligned range past the flash capacity when the flash ID is recognized. The GUI's T1 firmware erase preset ends at the exclusive address `0x001D8000`, before the known KVS and RF calibration regions. The CLI's default erase length is 2 MiB, which covers the entire T1-U-HL flash. To match the GUI preset, use `erase -d t1 -s 0x0 -l 0x001D8000`.
 
 ---
 

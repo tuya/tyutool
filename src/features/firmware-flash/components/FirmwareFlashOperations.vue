@@ -58,13 +58,16 @@ const currentErasePresets = computed(() => {
   }));
 });
 
+const selectedChipId = toRef(ctx, "selectedChipId");
 const { message: eraseAddrError } = useAddrRangeError(
   toRef(ctx, "eraseStartAddr"),
   toRef(ctx, "eraseEndAddr"),
+  selectedChipId,
 );
 const { message: readAddrError } = useAddrRangeError(
   toRef(ctx, "readStartAddr"),
   toRef(ctx, "readEndAddr"),
+  selectedChipId,
 );
 
 const tabsRef = ref<HTMLElement | null>(null);

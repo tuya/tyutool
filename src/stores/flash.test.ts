@@ -1457,6 +1457,8 @@ describe("flash store", () => {
       const store = useFlashStore();
       await store.loadWorkspace();
       expect(store.selectedChipId).toBe("esp32");
+      expect(store.selectedBaudRate).toBe(230400);
+      expect(store.selectedAuthBaudRate).toBe(460800);
       expect(store.activeTab).toBe("erase");
       expect(store.selectedSerialPort).toBe("/dev/ttyUSB9");
       expect(store.flashSegments[0].firmwarePath).toBe("/saved/fw.bin");
@@ -1464,10 +1466,9 @@ describe("flash store", () => {
       expect(store.eraseStartAddr).toBe("0x3000");
       expect(store.eraseEndAddr).toBe("0x4000");
       expect(store.readStartAddr).toBe("0x5000");
+      expect(store.readEndAddr).toBe("0x6000");
       expect(store.readDir).toBe("/saved/dir");
       expect(store.eraseAdvancedOpen).toBe(true);
-      // readFileNameModified was restored as true, so the chip watch (which
-      // flushes after the muted restore) leaves the saved name untouched.
       expect(store.readFileName).toBe("saved.bin");
     });
 
