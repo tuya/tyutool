@@ -95,6 +95,27 @@ async function openWorkflow(
   return state;
 }
 
+test("T1 uses a 2 MiB read range and preserves the device-data tail when erasing", async ({
+  page,
+}) => {
+  const state = await openWorkflow(page, "/flash");
+  await page.locator("#chip-select").click();
+  await page.getByRole("option", { name: "T1", exact: true }).click();
+  await page.getByRole("tab", { name: "Read", exact: true }).click();
+  await expect(page.locator("#read-end")).toHaveValue("0x00200000");
+
+  await page.getByRole("tab", { name: "Erase", exact: true }).click();
+  await page.getByRole("button", { name: "Advanced features" }).click();
+  const presets = page.locator("#erase-advanced-panel");
+  await expect(presets.getByRole("button")).toHaveCount(1);
+  await presets
+    .getByRole("button", { name: "Erase firmware (preserve device data)" })
+    .click();
+  await expect(page.locator("#erase-start")).toHaveValue("0x00000000");
+  await expect(page.locator("#erase-end")).toHaveValue("0x001E0000");
+  expect(state.jobs).toBe(0);
+});
+
 async function noHorizontalOverflow(page: Page) {
   expect(
     await page.evaluate(

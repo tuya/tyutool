@@ -64,7 +64,7 @@
           <tr><td><code>esp32p4</code></td><td><code>460800</code></td><td><code>115200</code></td><td>16 MiB</td><td><code>fullChip</code></td></tr>
           <tr><td><code>esp32s3</code></td><td><code>460800</code></td><td><code>115200</code></td><td>16 MiB</td><td><code>fullChip</code></td></tr>
           <tr><td><code>t5ai</code>（别名 <code>t5</code>）</td><td><code>921600</code></td><td><code>115200</code></td><td>8 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
-          <tr><td><code>t1</code></td><td><code>921600</code></td><td><code>115200</code></td><td>8 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
+          <tr><td><code>t1</code></td><td><code>921600</code></td><td><code>115200</code></td><td>2 MiB</td><td>擦除固件（保留设备数据）</td></tr>
           <tr><td><code>t3</code></td><td><code>921600</code></td><td><code>115200</code></td><td>4 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
           <tr><td><code>t2</code></td><td><code>921600</code></td><td><code>115200</code></td><td>2 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
           <tr><td><code>bk7231n</code></td><td><code>921600</code></td><td><code>115200</code></td><td>2 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
@@ -114,6 +114,7 @@
         <li><strong>按地址擦除</strong>：输入起始（start）和结束（end）地址（十六进制），界面会<strong>实时校验对齐</strong>。</li>
         <li><strong>高级 — 擦除预设（Advanced）</strong>：按芯片型号提供预设范围，具体见上方<a href="#chip">芯片清单表</a>（<code>authInfo</code> / <code>fullChipNoRf</code> / <code>fullChip</code>，并非每款芯片都全部具备）。</li>
       </ul>
+      <p>T1 固件擦除预设的结束地址为 <code>0x001E0000</code>（不含该地址），保留 Flash 尾部的设备数据和 RF 校准区。擦除 T1 授权数据时，请按模组所用固件的分区表填写地址。</p>
       <p>擦除预设（erase preset）的含义：</p>
       <table>
         <thead><tr><th>预设类型</th><th>含义</th></tr></thead>

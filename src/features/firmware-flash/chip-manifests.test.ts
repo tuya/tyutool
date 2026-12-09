@@ -37,14 +37,24 @@ describe("CHIP_MANIFEST", () => {
   });
 
   it("Beken chips have authInfo and fullChipNoRf presets", () => {
-    const bekenIds = (
-      ["bk7231n", "t1", "t2", "t3", "t5ai", "t9"] as const
-    ).filter((id) => CHIP_IDS.includes(id));
+    const bekenIds = (["bk7231n", "t2", "t3", "t5ai", "t9"] as const).filter(
+      (id) => CHIP_IDS.includes(id),
+    );
     for (const id of bekenIds) {
       const m = CHIP_MANIFEST[id];
       expect(m.erasePresets.authInfo).toBeDefined();
       expect(m.erasePresets.fullChipNoRf).toBeDefined();
     }
+  });
+
+  it("uses the 2 MiB T1 map and preserves both known RF locations", () => {
+    const t1 = chipManifest("t1");
+    expect(t1.flashSize).toBe("0x00200000");
+    expect(t1.erasePresets.fullChipNoRf).toMatchObject({
+      start: "0x00000000",
+      end: "0x001E0000",
+    });
+    expect(t1.erasePresets.authInfo).toBeUndefined();
   });
 
   it("erase presets stay inside the chip's own flash map", () => {

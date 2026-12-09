@@ -1,6 +1,7 @@
 import { i18n } from "@/i18n";
+import { chipManifest } from "@/features/firmware-flash/chip-manifests";
 import { isPortFreeChipId } from "@/features/firmware-flash/constants";
-import { validateAddrRange } from "@/features/firmware-flash/hex";
+import { parseHexAddr, validateAddrRange } from "@/features/firmware-flash/hex";
 import type { OpKind } from "@/features/firmware-flash/types";
 
 const t = i18n.global.t;
@@ -119,17 +120,20 @@ export function validateOperation(
       }
     }
   }
-  if (kind === "erase") {
-    const err = validateAddrRange(input.eraseStartAddr, input.eraseEndAddr);
+  if (kind === "read" || kind === "erase") {
+    const [start, end] =
+      kind === "read"
+        ? [input.readStartAddr, input.readEndAddr]
+        : [input.eraseStartAddr, input.eraseEndAddr];
+    const err = validateAddrRange(start, end);
     if (err) {
       const msg = addrRangeMessage(err);
       return { message: msg, logLine: t("flash.err.withMsg", { msg }) };
     }
-  }
-  if (kind === "read") {
-    const err = validateAddrRange(input.readStartAddr, input.readEndAddr);
-    if (err) {
-      const msg = addrRangeMessage(err);
+    if (input.selectedChipId === "t1") {
+      const limit = chipManifest("t1").flashSize;
+      if ((parseHexAddr(end) ?? 0n) <= BigInt(limit)) return null;
+      const msg = t("flash.err.addrExceedsFlash", { limit });
       return { message: msg, logLine: t("flash.err.withMsg", { msg }) };
     }
   }
