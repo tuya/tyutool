@@ -279,6 +279,10 @@ export function useFlashConnection(deps: FlashConnectionDeps) {
   }
 
   async function deviceReset(): Promise<void> {
+    if (deps.selectedChipId.value === "gd32h77x") {
+      deps.appendLog(t("flash.gd32h77xReset"));
+      return;
+    }
     const rawPort = deps.selectedSerialPort.value.trim();
     const isUsbPortFree =
       isPortFreeChipId(deps.selectedChipId.value) &&

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useFirmwareFlashContext } from "../context";
 import TySelect, { type TySelectOption } from "@/components/TySelect.vue";
@@ -11,6 +11,16 @@ const ctx = useFirmwareFlashContext();
 
 /** True when the authorize tab is active — baud rate then controls auth baud. */
 const isAuthTab = computed(() => ctx.activeTab === "authorize");
+const isDfu = computed(
+  () => ctx.selectedChipId === "gd32h77x" && !isAuthTab.value,
+);
+watch(
+  isDfu,
+  (enabled) => {
+    if (enabled) ctx.selectedSerialPort = "auto";
+  },
+  { immediate: true },
+);
 
 const authBaudSelectVal = computed({
   get: () => String(ctx.selectedAuthBaudRate),
@@ -20,16 +30,14 @@ const authBaudSelectVal = computed({
 });
 
 const serialPortOptions = computed<TySelectOption[]>(() => {
+  if (isDfu.value) return [{ value: "auto", label: t("flash.dfuAuto") }];
   const realPorts: TySelectOption[] = ctx.SERIAL_PORT_OPTIONS.map((p) => ({
     value: p.value,
     label: p.label,
     ...(p.optionTooltip ? { optionTooltip: p.optionTooltip } : {}),
   }));
   if (ctx.isPortFreeChipId(ctx.selectedChipId) && !isAuthTab.value) {
-    return [
-      { value: "auto", label: "USB Mass Storage (Auto)" },
-      ...realPorts,
-    ];
+    return [{ value: "auto", label: "USB Mass Storage (Auto)" }, ...realPorts];
   }
   if (realPorts.length === 0) {
     return [
@@ -76,7 +84,11 @@ const chipValue = computed({
     ctx.selectedChipId = val;
     if (!wasPortFree && willBePortFree && !isAuthTab.value) {
       ctx.selectedSerialPort = "auto";
-    } else if (wasPortFree && !willBePortFree && ctx.selectedSerialPort === "auto") {
+    } else if (
+      wasPortFree &&
+      !willBePortFree &&
+      ctx.selectedSerialPort === "auto"
+    ) {
       ctx.selectedSerialPort = ctx.SERIAL_PORT_OPTIONS[0]?.value ?? "";
     }
   },
@@ -94,7 +106,9 @@ const chipValue = computed({
       </div>
     </template>
     <template #status>
-      <p class="conn-section-label">{{ t("flash.serialSection") }}</p>
+      <p class="conn-section-label">
+        {{ isDfu ? t("flash.dfuSection") : t("flash.serialSection") }}
+      </p>
       <div class="mt-0.5 flex items-center gap-2">
         <span
           class="conn-status-dot inline-block size-2 shrink-0 rounded-full"
@@ -113,7 +127,7 @@ const chipValue = computed({
           for="serial-port"
           class="conn-field-label shrink-0 text-xs font-semibold"
         >
-          {{ t("flash.serial") }}
+          {{ isDfu ? t("flash.dfuDevice") : t("flash.serial") }}
         </label>
         <TySelect
           id="serial-port"
@@ -130,7 +144,7 @@ const chipValue = computed({
       </div>
 
       <!-- 波特率（授权 Tab 时显示授权波特率，其余 Tab 显示烧录波特率） -->
-      <div class="flex min-w-0 items-center gap-1.5">
+      <div v-if="!isDfu" class="flex min-w-0 items-center gap-1.5">
         <label
           for="baud-rate"
           class="conn-field-label shrink-0 text-xs font-semibold"

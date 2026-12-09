@@ -1,0 +1,315 @@
+{
+  "board_binding": {},
+  "cnvm_repair": "disabled",
+  "cnvm_repair_source": {
+    "base": 141557760,
+    "overlaps": [
+      "ecnvm_staging"
+    ],
+    "required_disabled": true,
+    "size": 131072
+  },
+  "devices": [
+    {
+      "access": "mapped",
+      "backend_status": "implemented",
+      "capacity_bytes": 7864320,
+      "cpu_base": 136314880,
+      "erase_bytes": 4096,
+      "evidence": "GigaDevice.GD32H77x_78x_DFP.0.6.1.pdsc device GD32H77EIW; mapped ECNVM IROM2; same ECNVM controller and vendor algorithm as GD32H779IW",
+      "executable": true,
+      "geometry_id": "GD32H77EIW_ECNVM",
+      "id": "internal_ecnvm",
+      "kind": "flash",
+      "page_bytes": 4096,
+      "part_number": "GD32H77EIW",
+      "program_bytes": 8,
+      "region": "ECNVM",
+      "swd_erase_bytes": 65536,
+      "swd_program_bytes": 32,
+      "vendor_algorithm": "GD32H77x_78x_ECNVM_7M_512K.FLM"
+    },
+    {
+      "access": "mapped",
+      "backend_status": "partial",
+      "capacity_bytes": 2097152,
+      "cpu_base": 134217728,
+      "erase_bytes": 65536,
+      "evidence": "GigaDevice.GD32H77x_78x_DFP.0.6.1.pdsc device GD32H77EIW; GD32H77x_78x_nvmc.h CNVM geometry",
+      "executable": true,
+      "geometry_id": "GD32H77EIW_CNVM",
+      "id": "internal_flash",
+      "kind": "flash",
+      "page_bytes": null,
+      "part_number": "GD32H77EIW",
+      "program_bytes": 32,
+      "region": "CNVM",
+      "swd_erase_bytes": null,
+      "swd_program_bytes": null,
+      "vendor_algorithm": "GD32H77x_78x_CNVM_2M.FLM"
+    }
+  ],
+  "flash_image": {
+    "boot_partition": "boot",
+    "capacity_bytes": 917504,
+    "end_address": 135135232,
+    "primary_partition": "primary",
+    "start_address": 134217728,
+    "vector_partition": "primary"
+  },
+  "layout_id": "gd32h77x_platform_default_gd32h77eiw",
+  "linker_memory": [
+    {
+      "attributes": "rx",
+      "length": 65536,
+      "name": "BOOT",
+      "origin": 134217728
+    },
+    {
+      "attributes": "rx",
+      "length": 851968,
+      "name": "CNVM",
+      "origin": 134283264
+    },
+    {
+      "attributes": "rx",
+      "length": 3670016,
+      "name": "ECNVM",
+      "origin": 136314880
+    },
+    {
+      "attributes": "xrw",
+      "length": 786432,
+      "name": "AXISRAM",
+      "origin": 603979776
+    }
+  ],
+  "ota_policy": {
+    "install_strategy": "sector_swap",
+    "kv": "tuya",
+    "metadata": "metadata",
+    "primary": "primary",
+    "rollback": "not_guaranteed",
+    "scratch": "scratch",
+    "staging": "staging",
+    "status": "implemented"
+  },
+  "partitions": {
+    "boot": {
+      "erase_bytes": 65536,
+      "flags": 1,
+      "id": "boot",
+      "logical_base": 134217728,
+      "program_bytes": 32,
+      "role": "boot",
+      "segments": [
+        {
+          "device": "internal_flash",
+          "device_index": 1,
+          "device_offset_bytes": 0,
+          "logical_offset_bytes": 0,
+          "size_bytes": 65536
+        }
+      ],
+      "size_bytes": 65536
+    },
+    "cnvm_reserved": {
+      "erase_bytes": 65536,
+      "flags": 256,
+      "id": "cnvm_reserved",
+      "logical_base": 136183808,
+      "program_bytes": 32,
+      "role": "data",
+      "segments": [
+        {
+          "device": "internal_flash",
+          "device_index": 1,
+          "device_offset_bytes": 1966080,
+          "logical_offset_bytes": 0,
+          "size_bytes": 131072
+        }
+      ],
+      "size_bytes": 131072
+    },
+    "ecnvm_code": {
+      "erase_bytes": 4096,
+      "flags": 256,
+      "id": "ecnvm_code",
+      "logical_base": 136314880,
+      "program_bytes": 8,
+      "role": "data",
+      "segments": [
+        {
+          "device": "internal_ecnvm",
+          "device_index": 0,
+          "device_offset_bytes": 0,
+          "logical_offset_bytes": 0,
+          "size_bytes": 3670016
+        }
+      ],
+      "size_bytes": 3670016
+    },
+    "ecnvm_staging": {
+      "erase_bytes": 4096,
+      "flags": 256,
+      "id": "ecnvm_staging",
+      "logical_base": 139984896,
+      "program_bytes": 8,
+      "role": "data",
+      "segments": [
+        {
+          "device": "internal_ecnvm",
+          "device_index": 0,
+          "device_offset_bytes": 3670016,
+          "logical_offset_bytes": 0,
+          "size_bytes": 3670016
+        }
+      ],
+      "size_bytes": 3670016
+    },
+    "metadata": {
+      "erase_bytes": 65536,
+      "flags": 16,
+      "id": "metadata",
+      "logical_base": 136052736,
+      "program_bytes": 32,
+      "role": "ota_metadata",
+      "segments": [
+        {
+          "device": "internal_flash",
+          "device_index": 1,
+          "device_offset_bytes": 1835008,
+          "logical_offset_bytes": 0,
+          "size_bytes": 131072
+        }
+      ],
+      "size_bytes": 131072
+    },
+    "primary": {
+      "erase_bytes": 65536,
+      "flags": 2,
+      "id": "primary",
+      "logical_base": 134283264,
+      "program_bytes": 32,
+      "role": "primary",
+      "segments": [
+        {
+          "device": "internal_flash",
+          "device_index": 1,
+          "device_offset_bytes": 65536,
+          "logical_offset_bytes": 0,
+          "size_bytes": 851968
+        }
+      ],
+      "size_bytes": 851968
+    },
+    "scratch": {
+      "erase_bytes": 65536,
+      "flags": 8,
+      "id": "scratch",
+      "logical_base": 135987200,
+      "program_bytes": 32,
+      "role": "ota_scratch",
+      "segments": [
+        {
+          "device": "internal_flash",
+          "device_index": 1,
+          "device_offset_bytes": 1769472,
+          "logical_offset_bytes": 0,
+          "size_bytes": 65536
+        }
+      ],
+      "size_bytes": 65536
+    },
+    "staging": {
+      "erase_bytes": 65536,
+      "flags": 4,
+      "id": "staging",
+      "logical_base": 135135232,
+      "program_bytes": 32,
+      "role": "ota_staging",
+      "segments": [
+        {
+          "device": "internal_flash",
+          "device_index": 1,
+          "device_offset_bytes": 917504,
+          "logical_offset_bytes": 0,
+          "size_bytes": 851968
+        }
+      ],
+      "size_bytes": 851968
+    },
+    "tuya": {
+      "erase_bytes": 4096,
+      "flags": 32,
+      "id": "tuya",
+      "logical_base": 143654912,
+      "program_bytes": 8,
+      "role": "kv",
+      "segments": [
+        {
+          "device": "internal_ecnvm",
+          "device_index": 0,
+          "device_offset_bytes": 7340032,
+          "logical_offset_bytes": 0,
+          "size_bytes": 524288
+        }
+      ],
+      "size_bytes": 524288
+    }
+  },
+  "platform": "GD32H77X",
+  "platform_chip": "GD32H77EIW",
+  "schema_version": 1,
+  "target_chip": "GD32H77EIW",
+  "tuya_subareas": [
+    {
+      "device": "internal_ecnvm",
+      "device_offset_bytes": 7340032,
+      "id": "tuya_uf",
+      "logical_base": 143654912,
+      "relative_offset_bytes": 0,
+      "size_bytes": 262144
+    },
+    {
+      "device": "internal_ecnvm",
+      "device_offset_bytes": 7602176,
+      "id": "tuya_kv_data",
+      "logical_base": 143917056,
+      "relative_offset_bytes": 262144,
+      "size_bytes": 65536
+    },
+    {
+      "device": "internal_ecnvm",
+      "device_offset_bytes": 7667712,
+      "id": "tuya_kv_key",
+      "logical_base": 143982592,
+      "relative_offset_bytes": 327680,
+      "size_bytes": 4096
+    },
+    {
+      "device": "internal_ecnvm",
+      "device_offset_bytes": 7671808,
+      "id": "tuya_kv_swap",
+      "logical_base": 143986688,
+      "relative_offset_bytes": 331776,
+      "size_bytes": 16384
+    },
+    {
+      "device": "internal_ecnvm",
+      "device_offset_bytes": 7688192,
+      "id": "tuya_user0",
+      "logical_base": 144003072,
+      "relative_offset_bytes": 348160,
+      "size_bytes": 131072
+    },
+    {
+      "device": "internal_ecnvm",
+      "device_offset_bytes": 7819264,
+      "id": "tuya_kv_protect",
+      "logical_base": 144134144,
+      "relative_offset_bytes": 479232,
+      "size_bytes": 8192
+    }
+  ]
+}

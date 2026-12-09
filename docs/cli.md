@@ -145,6 +145,25 @@ Everything humans read — the startup banner, progress, phase lines, prompts, m
 
 So `tyutool list-ports --json | jq .` and `source <(tyutool completions bash)` work with no extra flags. `usb-port-survey` and `completions` additionally suppress the banner and skip log-file setup entirely, so their stdout stays byte-clean even if a redirect merges the two streams.
 
+### GD32H77X USB DFU
+
+`write -d gd32h77x -f <QIO.bin>` programs a complete TuyaOpen QIO v2 factory
+package for GD32H77EIW / GD32H77EI_DESK_BUDDY using native USB DfuSe.
+Enter ROM BOOT mode and connect USB first. Windows requires WinUSB for
+`28E9:0189`. With one matching device, omit `--port`. With multiple devices,
+pass the USB bus path, for example `--port 1-3.2`. Baud and address options do
+not affect the package's mapped write addresses.
+
+The approved layout is pinned in the plugin. Package member hashes, sizes,
+board identity and partition bounds are checked before USB is opened.
+The operation erases and verifies the ECNVM repair source, programs and
+reads back ECNVM, then CNVM, and finally factory OTA metadata. Cancellation
+or failure stops the operation. Retry with the same complete package to
+restore a complete factory image. Release BOOT and externally reset or
+power-cycle after successful verification. Independent `read` and `erase`
+operations are unavailable for this first platform profile. `reset -d gd32h77x`
+prints the physical reset instructions.
+
 ### RAM loader downloads (LN882H, GD32VW553 and RTL8711DAF only)
 
 Those three chips cannot be flashed by their own mask ROM: tyutool has to upload a vendor
@@ -766,6 +785,7 @@ tyutool usb-port-survey | jq '.[] | select(.wouldListInTyutool == false)'
 | `t9` | T9 | 921600 | **460800** | 8 MiB (`0x800000`) |
 | `ln882h` | LN882H | 115200 | 115200 | 2 MiB (`0x200000`) |
 | `gd32vw553` | GD32VW553 | 2000000 | 115200 | 4 MiB (`0x400000`) |
+| `gd32h77x` | GD32H77EIW USB DFU | USB (baud ignored) | 115200 | QIO CNVM+ECNVM layout |
 | `rtl8711daf` | RTL8711DAF | 1500000 | **1500000** | 4 MiB (`0x400000`) |
 | `esp32` | ESP32 | 460800 | 115200 | 4 MiB (`0x400000`) |
 | `esp32c3` | ESP32-C3 | 460800 | 115200 | 4 MiB (`0x400000`) |

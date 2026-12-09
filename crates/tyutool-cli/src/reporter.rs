@@ -107,7 +107,11 @@ impl Inner {
                     .map(|b| format!("  {}", format_file_size(b)))
                     .unwrap_or_default();
                 eprintln!("  File   {}{}", firmware_path, size_str);
-                eprintln!("  Range  {} {} {}", range_start, sep, range_end);
+                if device == "GD32H77X" {
+                    eprintln!("  Layout  QIO package CNVM + ECNVM + factory metadata");
+                } else {
+                    eprintln!("  Range  {} {} {}", range_start, sep, range_end);
+                }
             }
             JobDetails::Read {
                 output_path,

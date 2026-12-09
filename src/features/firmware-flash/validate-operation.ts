@@ -60,6 +60,13 @@ export function validateOperation(
   input: ValidateOperationInput,
 ): ValidationFailure | null {
   if (kind === "flash") {
+    if (
+      input.selectedChipId === "gd32h77x" &&
+      input.flashSegments.length !== 1
+    ) {
+      const message = t("flash.gd32h77xSinglePackage");
+      return { message, logLine: message };
+    }
     const anyEmpty = input.flashSegments.some((s) => !s.firmwarePath.trim());
     if (anyEmpty) {
       return {
@@ -109,7 +116,7 @@ export function validateOperation(
       logLine: t("flash.err.deviceDisconnectedLog"),
     };
   }
-  if (kind === "flash") {
+  if (kind === "flash" && input.selectedChipId !== "gd32h77x") {
     for (let i = 0; i < input.flashSegments.length; i++) {
       const seg = input.flashSegments[i];
       const err = validateAddrRange(seg.startAddr, seg.endAddr);

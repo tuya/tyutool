@@ -1104,6 +1104,11 @@ export const useFlashStore = defineStore("flash", () => {
   const operationDisabledReasons = computed(() => {
     const reason = (kind: OpKind): string => {
       if (busy.value) return t("flash.operationInProgress");
+      if (
+        selectedChipId.value === "gd32h77x" &&
+        (kind === "erase" || kind === "read")
+      )
+        return t("flash.gd32h77xPackageOnly");
       if (kind !== "authorize" && selectedChipId.value === AUTH_ONLY_CHIP_ID)
         return t("flash.authorizationOnlyChip");
       if (

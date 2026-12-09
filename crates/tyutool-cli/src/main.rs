@@ -229,6 +229,7 @@ const SUPPORTED_DEVICES: &[&str] = &[
     "t5ai",
     "t9",
     "ln882h",
+    "gd32h77x",
     "gd32vw553",
     "rtl8711daf",
     "esp32",
@@ -271,6 +272,7 @@ fn default_baud(device: &str) -> u32 {
     match device.to_ascii_lowercase().as_str() {
         "ln882h" => 115200,
         "esp32" | "esp32c3" | "esp32c6" | "esp32p4" | "esp32s3" => 460800,
+        "gd32h77x" => 115200,
         // The RAM loader is told this rate and follows the host to it; 2 Mbaud is what
         // the vendor tool uses.
         "gd32vw553" => 2000000,
@@ -282,7 +284,8 @@ fn default_baud(device: &str) -> u32 {
 }
 
 fn is_port_optional_chip(device: &str) -> bool {
-    normalize_chip_id(device).starts_with("JIELI")
+    let chip_id = normalize_chip_id(device);
+    chip_id.starts_with("JIELI") || chip_id == "GD32H77X"
 }
 
 // Must stay in sync with `defaultLogBaudRate` in
@@ -728,6 +731,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Commands::Reset { port, device } => {
             let chip_id = normalize_chip_id(&device);
+            if chip_id == "GD32H77X" {
+                return Err(
+                    "GD32H77X: release BOOT and press RESET or power-cycle the board".into(),
+                );
+            }
             if chip_id.starts_with("JIELI") && (port.is_none() || port.as_deref() == Some("auto")) {
                 log::info!("[cli] reset jieli via USB");
                 tyutool_core::plugins::jieli::run_reset(None, None)

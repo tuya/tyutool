@@ -6,6 +6,7 @@ export const CHIP_IDS = [
   "esp32c6",
   "esp32p4",
   "esp32s3",
+  "gd32h77x",
   "gd32vw553",
   "jieli-wl82",
   "jieli-wl83",
@@ -58,7 +59,7 @@ export function normalizeChipId(raw: string): string {
 export function isPortFreeChipId(chipId?: string | null): boolean {
   if (!chipId) return false;
   const id = normalizeChipId(chipId);
-  return id === "jieli-wl82" || id === "jieli-wl83";
+  return id === "jieli-wl82" || id === "jieli-wl83" || id === "gd32h77x";
 }
 
 /**

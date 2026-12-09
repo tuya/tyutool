@@ -22,6 +22,37 @@ const base: ValidateOperationInput = {
 };
 
 describe("validateOperation", () => {
+  it("allows GD32H77X USB flashing without a serial port", () => {
+    expect(
+      validateOperation("flash", {
+        ...base,
+        selectedChipId: "gd32h77x",
+        selectedSerialPort: "auto",
+      }),
+    ).toBeNull();
+    expect(
+      validateOperation("authorize", {
+        ...base,
+        selectedChipId: "gd32h77x",
+        selectedSerialPort: "auto",
+      }),
+    ).not.toBeNull();
+  });
+  it("uses GD32H77X package addresses and requires one file", () => {
+    const input = {
+      ...base,
+      selectedChipId: "gd32h77x",
+      selectedSerialPort: "auto",
+      flashSegments: [{ firmwarePath: "QIO.bin", startAddr: "", endAddr: "" }],
+    };
+    expect(validateOperation("flash", input)).toBeNull();
+    expect(
+      validateOperation("flash", {
+        ...input,
+        flashSegments: [...input.flashSegments, ...input.flashSegments],
+      }),
+    ).not.toBeNull();
+  });
   it("passes a well-formed flash op", () => {
     expect(validateOperation("flash", base)).toBeNull();
   });

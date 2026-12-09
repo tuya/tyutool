@@ -5,6 +5,8 @@ edition = "2021"
 description = "Shared flash/erase plugin registry and serial helpers for tyutool CLI and GUI"
 
 [features]
+# Native GD32H77X USB DFU and QIO packages. CLI and Tauri enable this.
+gd32h77x = ["dep:rusb", "dep:zip"]
 # Native serial device notifications. GUI and dev-serve enable this; bridge
 # leaves it off. Linux uses inotify, keeping CLI musl builds libudev-free.
 serial-hotplug = ["dep:libc", "dep:windows-sys", "dep:core-foundation-sys", "dep:io-kit-sys"]
@@ -76,6 +78,7 @@ tempfile = "3"
 toml = "1.1"
 
 [dependencies]
+rusb = { version = "0.9.4", features = ["vendored"], optional = true }
 regex = "1"
 # Resolves the user cache directory the RAM loader assets are cached in
 # (`ram_loader::cache_dir`). Already in the workspace lock (tyutool-cli, tyutool-bridge),

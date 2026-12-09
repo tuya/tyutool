@@ -41,6 +41,11 @@ pub struct FlashPluginRegistry {
 impl FlashPluginRegistry {
     pub fn new() -> Self {
         let mut plugins: HashMap<String, Arc<dyn FlashPlugin>> = HashMap::new();
+        #[cfg(feature = "gd32h77x")]
+        plugins.insert(
+            "GD32H77X".into(),
+            Arc::new(crate::plugins::gd32h77x::Gd32h77xPlugin),
+        );
 
         plugins.insert("BK7231N".to_string(), Arc::new(Bk7231nPlugin));
         log::debug!("Registered flash plugin: BK7231N");
@@ -308,9 +313,14 @@ mod tests {
     fn list_chip_ids_only_real_plugins() {
         let r = FlashPluginRegistry::new();
         let ids = r.list_chip_ids();
-        // The 17 real chip entries (including jieli/jieli-wl82/jieli-wl83 and rtl8711daf), plus the fake device when `mock-chip` is on.
-        let expected = if cfg!(feature = "mock-chip") { 18 } else { 17 };
+        // Base entries plus explicitly enabled USB and mock plugins.
+        let expected =
+            17 + usize::from(cfg!(feature = "mock-chip")) + usize::from(cfg!(feature = "gd32h77x"));
         assert_eq!(ids.len(), expected, "unexpected registry contents: {ids:?}");
+        assert_eq!(
+            ids.contains(&"GD32H77X".to_string()),
+            cfg!(feature = "gd32h77x")
+        );
         assert!(ids.contains(&"BK7231N".to_string()));
         assert!(ids.contains(&"T2".to_string()));
         assert!(ids.contains(&"T3".to_string()));

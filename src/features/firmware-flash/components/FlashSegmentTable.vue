@@ -25,6 +25,7 @@ import { validateAddrRange, parseHexAddr } from "../hex";
 
 const { t } = useI18n();
 const ctx = useFirmwareFlashContext();
+const isPackage = computed(() => ctx.selectedChipId === "gd32h77x");
 const { onPickFile, addSegment, removeSegment } = ctx;
 const rootRef = ref<HTMLElement | null>(null);
 const { state: copyState, message: copyMessage, copy } = useCopyFeedback();
@@ -93,6 +94,7 @@ async function deleteSegment(index: number, event: MouseEvent): Promise<void> {
 /** Per-segment inline range error (empty while either field is blank). */
 const segmentErrors = computed<Record<string, string>>(() => {
   const out: Record<string, string> = {};
+  if (isPackage.value) return out;
   for (const seg of ctx.flashSegments) {
     if (!seg.startAddr.trim() || !seg.endAddr.trim()) {
       out[seg.id] = "";
@@ -117,7 +119,10 @@ const segmentErrors = computed<Record<string, string>>(() => {
     <p id="flash-segments-title" class="ty-block-label mb-2.5">
       {{ t("flash.flashSegmentsTitle") }}
     </p>
-    <p class="mb-2 text-xs leading-snug text-[var(--ty-text-muted)]">
+    <p
+      v-if="!isPackage"
+      class="mb-2 text-xs leading-snug text-[var(--ty-text-muted)]"
+    >
       {{ t("flash.hexHint") }} {{ t("flash.rangeExplanation") }}
     </p>
 
@@ -129,10 +134,18 @@ const segmentErrors = computed<Record<string, string>>(() => {
             <th scope="col" class="w-9 pb-2 pr-1 text-center align-bottom">
               <span class="ops-field-label">#</span>
             </th>
-            <th scope="col" class="w-32 pb-2 pr-2 align-bottom">
+            <th
+              v-if="!isPackage"
+              scope="col"
+              class="w-32 pb-2 pr-2 align-bottom"
+            >
               <span class="ops-field-label">{{ t("flash.addrStart") }}</span>
             </th>
-            <th scope="col" class="w-32 pb-2 pr-2 align-bottom">
+            <th
+              v-if="!isPackage"
+              scope="col"
+              class="w-32 pb-2 pr-2 align-bottom"
+            >
               <span class="ops-field-label">{{ t("flash.addrEnd") }}</span>
             </th>
             <th scope="col" class="pb-2 align-bottom">
@@ -156,7 +169,7 @@ const segmentErrors = computed<Record<string, string>>(() => {
               >
                 {{ index + 1 }}
               </td>
-              <td class="py-2.5 pr-2 align-top">
+              <td v-if="!isPackage" class="py-2.5 pr-2 align-top">
                 <label :for="`flash-${seg.id}-start`" class="sr-only">{{
                   t("flash.addrStart")
                 }}</label>
@@ -176,7 +189,7 @@ const segmentErrors = computed<Record<string, string>>(() => {
                   :disabled="ctx.busy"
                 />
               </td>
-              <td class="py-2.5 pr-2 align-top">
+              <td v-if="!isPackage" class="py-2.5 pr-2 align-top">
                 <label :for="`flash-${seg.id}-end`" class="sr-only">{{
                   t("flash.addrEnd")
                 }}</label>
@@ -333,7 +346,7 @@ const segmentErrors = computed<Record<string, string>>(() => {
             </div>
           </div>
         </div>
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div v-if="!isPackage" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label
               :for="`flash-m-${seg.id}-start`"
@@ -392,7 +405,7 @@ const segmentErrors = computed<Record<string, string>>(() => {
 
     <button
       ref="addRef"
-      v-if="ctx.flashSegments.length < MAX_SEGMENTS"
+      v-if="!isPackage && ctx.flashSegments.length < MAX_SEGMENTS"
       type="button"
       class="mt-4 flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--ty-border)] py-2 text-[var(--ty-text-muted)] transition-all hover:border-[var(--ty-primary)] hover:text-[var(--ty-primary)]"
       :disabled="ctx.busy"

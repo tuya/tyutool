@@ -181,6 +181,12 @@ const credentialErrors = computed(() =>
             role="tabpanel"
           >
             <FlashSegmentTable />
+            <p
+              v-if="ctx.selectedChipId === 'gd32h77x'"
+              class="text-xs text-[var(--ty-text-muted)]"
+            >
+              {{ t("flash.gd32h77xPackageHint") }}
+            </p>
             <!-- Hidden file input (shared by all segments) -->
             <input
               :ref="

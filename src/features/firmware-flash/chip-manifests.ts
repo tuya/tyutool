@@ -25,6 +25,15 @@ export interface ChipManifest {
 
 /** Single source of truth for all per-chip parameters. */
 export const CHIP_MANIFEST: Record<ChipId, ChipManifest> = {
+  gd32h77x: {
+    rustPluginId: "GD32H77X",
+    defaultBaudRate: 115200,
+    defaultAuthBaudRate: 115200,
+    defaultLogBaudRate: 115200,
+    flashSize: "0x00980000",
+    eraseRequires4KAlignment: true,
+    erasePresets: {},
+  },
   esp32: {
     rustPluginId: "ESP32",
     defaultBaudRate: 460800,
