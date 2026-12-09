@@ -6,13 +6,22 @@ import type { OpKind } from "@/features/firmware-flash/types";
 
 const t = i18n.global.t;
 
-function addrRangeMessage(
-  err: NonNullable<ReturnType<typeof validateAddrRange>>,
+export function addrRangeErrorMessage(
+  start: string,
+  end: string,
+  chipId?: string,
 ): string {
-  if (err === "invalid") {
-    return t("flash.err.addrInvalid");
+  const err = validateAddrRange(start, end);
+  if (err === "invalid") return t("flash.err.addrInvalid");
+  if (err === "startAfterEnd") return t("flash.err.startAfterEnd");
+
+  if (chipId === "t1") {
+    const limit = chipManifest(chipId).flashSize;
+    if ((parseHexAddr(end) ?? 0n) > BigInt(limit)) {
+      return t("flash.err.addrExceedsFlash", { limit });
+    }
   }
-  return t("flash.err.startAfterEnd");
+  return "";
 }
 
 export interface ValidateOperationInput {
@@ -113,9 +122,9 @@ export function validateOperation(
   if (kind === "flash") {
     for (let i = 0; i < input.flashSegments.length; i++) {
       const seg = input.flashSegments[i];
-      const err = validateAddrRange(seg.startAddr, seg.endAddr);
+      const err = addrRangeErrorMessage(seg.startAddr, seg.endAddr);
       if (err) {
-        const msg = `${t("flash.segment")} ${i + 1}: ${addrRangeMessage(err)}`;
+        const msg = `${t("flash.segment")} ${i + 1}: ${err}`;
         return { message: msg, logLine: t("flash.err.withMsg", { msg }) };
       }
     }
@@ -125,15 +134,8 @@ export function validateOperation(
       kind === "read"
         ? [input.readStartAddr, input.readEndAddr]
         : [input.eraseStartAddr, input.eraseEndAddr];
-    const err = validateAddrRange(start, end);
-    if (err) {
-      const msg = addrRangeMessage(err);
-      return { message: msg, logLine: t("flash.err.withMsg", { msg }) };
-    }
-    if (input.selectedChipId === "t1") {
-      const limit = chipManifest("t1").flashSize;
-      if ((parseHexAddr(end) ?? 0n) <= BigInt(limit)) return null;
-      const msg = t("flash.err.addrExceedsFlash", { limit });
+    const msg = addrRangeErrorMessage(start, end, input.selectedChipId);
+    if (msg) {
       return { message: msg, logLine: t("flash.err.withMsg", { msg }) };
     }
   }

@@ -1,4 +1,4 @@
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { i18n } from "@/i18n";
 import {
   AUTH_CHIP_IDS,
@@ -1019,6 +1019,8 @@ export const useFlashStore = defineStore("flash", () => {
       rememberAuth.value = data.rememberAuth;
       selectedAuthBaudRate.value = data.authBaudRate;
       selectedSerialPort.value = data.selectedSerialPort;
+      // The chip and tab watchers are queued. Keep them muted through this flush.
+      await nextTick();
     } finally {
       workspaceRestoreMuted.value = false;
     }

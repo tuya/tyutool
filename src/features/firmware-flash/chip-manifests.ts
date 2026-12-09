@@ -134,13 +134,13 @@ export const CHIP_MANIFEST: Record<ChipId, ChipManifest> = {
     flashSize: "0x00200000", // 2 MiB on T1-U-HL
     eraseRequires4KAlignment: true,
     erasePresets: {
-      // BK7238 layouts put RF calibration at 0x1E0000 or 0x1E3000.
-      // Preserve the entire tail and require an explicit range for device data.
+      // The generic BK7238 KVS starts at 0x1D8000, before the RF calibration
+      // sectors at 0x1E0000 (generic BK7238) and 0x1E3000 (Tuya T1).
       // https://docs.libretiny.eu/boards/generic-bk7238/
       // https://docs.libretiny.eu/boards/t1-u/
       fullChipNoRf: {
         start: "0x00000000",
-        end: "0x001E0000",
+        end: "0x001D8000",
         labelKey: "flash.eraseFirmwarePreserveDeviceData",
       },
     },
