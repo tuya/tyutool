@@ -1084,9 +1084,9 @@ fn run_tray(choice: PromptChoice, lang: Lang) {
     // muda delivers menu activations on its own global channel; funnel them into
     // the event loop so all UI mutation happens in one place.
     let menu_proxy = proxy.clone();
-    muda::MenuEvent::set_event_handler(Some(move |event: muda::MenuEvent| {
+    muda::MenuEvent::set_event_handler(Some(Arc::new(move |event: muda::MenuEvent| {
         let _ = menu_proxy.send_event(UserEvent::Menu(event.id));
-    }));
+    })));
 
     // Reconcile the login-item registration with what the user last chose, and
     // remember what was actually reached — that, not a hardcoded default, is what
