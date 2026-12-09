@@ -10,6 +10,7 @@ import {
 } from "@/features/firmware-flash/constants";
 import {
   chipManifest,
+  erasePresetLabelKey,
   rustPluginIdForChip,
 } from "@/features/firmware-flash/chip-manifests";
 import { useFlashLog } from "@/features/firmware-flash/useFlashLog";
@@ -629,16 +630,10 @@ export const useFlashStore = defineStore("flash", () => {
     }
     eraseStartAddr.value = preset.start;
     eraseEndAddr.value = preset.end;
-    const labelKey =
-      kind === "authInfo"
-        ? "flash.eraseAuthInfo"
-        : kind === "fullChipNoRf"
-          ? "flash.eraseFullChipNoRf"
-          : "flash.eraseFullChip";
     appendLog(
       t("flash.log.erasePresetApplied", {
         chip: selectedChipLabel.value,
-        label: t(labelKey),
+        label: t(erasePresetLabelKey(kind, preset)),
         start: preset.start,
         end: preset.end,
       }),

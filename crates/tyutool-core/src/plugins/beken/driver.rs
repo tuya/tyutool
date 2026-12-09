@@ -13,7 +13,7 @@ use crate::flash_event::{FlashEvent, FlashMilestone, FlashPhase};
 use crate::job::{FlashJob, FlashMode};
 
 use super::chip::ChipSpec;
-use super::flash_table::FlashParams;
+use super::flash_table::{self, FlashParams};
 use super::frame::ProtocolError;
 use super::ops;
 use super::transport::{IoTransport, SerialIo, Transport};
@@ -299,12 +299,12 @@ fn run_erase_mode<T: IoTransport>(
     // Half-open [start, end) must use 4 KiB-aligned bounds (matches UI / ESP path).
     const SECTOR: u32 = ops::SECTOR_SIZE_PUB;
     let aligned_start = start & !(SECTOR - 1);
-    let aligned_end = (end + SECTOR - 1) & !(SECTOR - 1);
-    if aligned_end <= aligned_start {
-        return Err(FlashError::InvalidJob(
-            "aligned erase range is empty; check erase_start_hex / erase_end_hex".into(),
-        ));
-    }
+    let aligned_end = end.checked_next_multiple_of(SECTOR).ok_or_else(|| {
+        FlashError::InvalidJob(format!(
+            "erase end ({end:#010x}) overflows sector alignment"
+        ))
+    })?;
+    validate_flash_end("erase", aligned_end, flash_params)?;
 
     // Unprotect
     phase(FlashPhase::Unprotect);
@@ -361,6 +361,7 @@ fn run_read_mode<T: IoTransport>(
             "read start ({start:#010x}) >= end ({end:#010x})"
         )));
     }
+    validate_flash_end("read", end, flash_params)?;
     let length = end - start;
 
     let file_path = job
@@ -413,6 +414,17 @@ fn run_read_mode<T: IoTransport>(
     Ok(())
 }
 
+fn validate_flash_end(operation: &str, end: u32, params: &FlashParams) -> Result<(), FlashError> {
+    // Unknown IDs use a fallback capacity for protocol defaults only.
+    if end > params.total_size && flash_table::lookup(params.mid).is_some() {
+        return Err(FlashError::InvalidJob(format!(
+            "{operation} end ({end:#010x}) exceeds detected flash capacity ({:#010x} bytes)",
+            params.total_size
+        )));
+    }
+    Ok(())
+}
+
 /// Convert `ProtocolError` → `FlashError`.
 fn to_flash_err(e: ProtocolError) -> FlashError {
     match e {
@@ -423,7 +435,7 @@ fn to_flash_err(e: ProtocolError) -> FlashError {
 
 #[cfg(test)]
 mod tests {
-    use super::super::chip::Bk7231nSpec;
+    use super::super::chip::{Bk7231nSpec, T1Spec};
     use super::super::command;
     use super::super::transport::mock::MockIo;
     use super::*;
@@ -431,6 +443,28 @@ mod tests {
     use crate::job::FlashSegment;
     use std::cell::RefCell;
     use std::sync::atomic::Ordering;
+
+    #[test]
+    fn t1_rejects_ranges_beyond_detected_flash_before_io() {
+        let job = FlashJob {
+            erase_start_hex: Some("0x007CD000".into()),
+            erase_end_hex: Some("0x007FDFFF".into()),
+            read_start_hex: Some("0x00000000".into()),
+            read_end_hex: Some("0x00800000".into()),
+            read_file_path: Some("unused.bin".into()),
+            ..FlashJob::new(FlashMode::Erase, "T1", "/dev/mock", 115200)
+        };
+        let params = super::super::flash_table::lookup(0x152085).expect("known 2 MiB MID");
+        let cancel = AtomicBool::new(false);
+        let mut transport =
+            Transport::new(MockIo::default(), "/dev/mock", 115200, &cancel, &|_| {});
+
+        let erase = run_erase_mode(&job, &mut transport, &T1Spec, params, &|_| {});
+        assert!(matches!(erase, Err(FlashError::InvalidJob(_))), "{erase:?}");
+        let read = run_read_mode(&job, &mut transport, &T1Spec, params, &|_| {});
+        assert!(matches!(read, Err(FlashError::InvalidJob(_))), "{read:?}");
+        assert!(transport.io.sent.is_empty());
+    }
 
     // ── Flash-flow scaffolding (frame builders mirror `beken::ops` tests) ──
 

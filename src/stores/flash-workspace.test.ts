@@ -2,6 +2,31 @@ import { describe, expect, it } from "vitest";
 import { parseFlashWorkspaceJson, WORKSPACE_VERSION } from "./flash-workspace";
 
 describe("parseFlashWorkspaceJson", () => {
+  it("replaces the old 8 MiB T1 read default but preserves custom ranges", () => {
+    const workspace = {
+      v: WORKSPACE_VERSION,
+      selectedChipId: "t1",
+      flashSegments: [{ id: "a" }],
+      readStartAddr: "0x00000000",
+      readEndAddr: "0x00800000",
+      eraseStartAddr: "0x007CD000",
+      eraseEndAddr: "0x007FDFFF",
+    };
+    expect(parseFlashWorkspaceJson(JSON.stringify(workspace))).toMatchObject({
+      readEndAddr: "0x00200000",
+      eraseStartAddr: workspace.eraseStartAddr,
+      eraseEndAddr: workspace.eraseEndAddr,
+    });
+    expect(
+      parseFlashWorkspaceJson(
+        JSON.stringify({
+          ...workspace,
+          readStartAddr: "0x1000",
+        }),
+      )?.readEndAddr,
+    ).toBe("0x00800000");
+  });
+
   it.each([300, 123456, 4000000])("preserves custom flash baud %s", (baud) => {
     const workspace = parseFlashWorkspaceJson(
       JSON.stringify({

@@ -107,4 +107,25 @@ describe("validateOperation", () => {
       }),
     ).not.toBeNull();
   });
+
+  it.each(["read", "erase"] as const)(
+    "rejects a T1 %s beyond 2 MiB and allows an exact exclusive end",
+    (kind) => {
+      const input = { ...base, selectedChipId: "t1" };
+      expect(
+        validateOperation(kind, {
+          ...input,
+          readEndAddr: "0x00200000",
+          eraseEndAddr: "0x00200000",
+        }),
+      ).toBeNull();
+      expect(
+        validateOperation(kind, {
+          ...input,
+          readEndAddr: "0x00800000",
+          eraseEndAddr: "0x007FDFFF",
+        }),
+      ).not.toBeNull();
+    },
+  );
 });
