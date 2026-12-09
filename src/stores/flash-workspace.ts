@@ -11,6 +11,7 @@ import {
   normalizeChipId,
 } from "@/features/firmware-flash/constants";
 import { chipManifest } from "@/features/firmware-flash/chip-manifests";
+import { parseHexAddr } from "@/features/firmware-flash/hex";
 import { isTauriRuntime } from "@/runtime";
 import type { OpKind } from "@/features/firmware-flash/types";
 
@@ -158,6 +159,16 @@ export function parseFlashWorkspaceJson(
       rec.activeSegmentIndex,
       flashSegments.length,
     );
+    const readStartAddr =
+      typeof rec.readStartAddr === "string" ? rec.readStartAddr : "0x00000000";
+    const readEndAddr =
+      typeof rec.readEndAddr === "string"
+        ? rec.readEndAddr
+        : chipManifest(chipId).flashSize;
+    const legacyT1ReadDefault =
+      chipId === "t1" &&
+      parseHexAddr(readStartAddr) === 0n &&
+      parseHexAddr(readEndAddr) === 0x800000n;
     return {
       v: WORKSPACE_VERSION,
       activeTab,
@@ -176,14 +187,10 @@ export function parseFlashWorkspaceJson(
           : "0x00000000",
       eraseEndAddr:
         typeof rec.eraseEndAddr === "string" ? rec.eraseEndAddr : "0x00000000",
-      readStartAddr:
-        typeof rec.readStartAddr === "string"
-          ? rec.readStartAddr
-          : "0x00000000",
-      readEndAddr:
-        typeof rec.readEndAddr === "string"
-          ? rec.readEndAddr
-          : chipManifest(chipId).flashSize,
+      readStartAddr,
+      readEndAddr: legacyT1ReadDefault
+        ? chipManifest(chipId).flashSize
+        : readEndAddr,
       readDir: typeof rec.readDir === "string" ? rec.readDir : "",
       readFileName:
         typeof rec.readFileName === "string"

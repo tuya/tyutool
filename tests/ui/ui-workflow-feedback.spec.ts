@@ -5,9 +5,10 @@ async function openWorkflow(
   path: string,
   locale = "en",
   theme = "light",
+  savedFlashWorkspace: Record<string, unknown> = {},
 ) {
   await page.addInitScript(
-    ({ locale, theme }) => {
+    ({ locale, theme, savedFlashWorkspace }) => {
       localStorage.setItem("tyutool-locale", locale);
       localStorage.setItem("tyutool-theme", theme);
       localStorage.setItem(
@@ -23,10 +24,11 @@ async function openWorkflow(
           flashSegments: [
             { id: "a", firmwarePath: "", startAddr: "0x0", endAddr: "0x1000" },
           ],
+          ...savedFlashWorkspace,
         }),
       );
     },
-    { locale, theme },
+    { locale, theme, savedFlashWorkspace },
   );
   const state = {
     scans: 0,
@@ -94,6 +96,73 @@ async function openWorkflow(
   await expect(page.locator(".main-scroll")).toBeVisible();
   return state;
 }
+
+test("T1 uses a 2 MiB read range and preserves the device-data tail when erasing", async ({
+  page,
+}) => {
+  const state = await openWorkflow(page, "/flash");
+  await page.locator("#chip-select").click();
+  await page.getByRole("option", { name: "T1", exact: true }).click();
+  await page.getByRole("tab", { name: "Read", exact: true }).click();
+  await expect(page.locator("#read-end")).toHaveValue("0x00200000");
+
+  await page.getByRole("tab", { name: "Erase", exact: true }).click();
+  await page.getByRole("button", { name: "Advanced features" }).click();
+  const presets = page.locator("#erase-advanced-panel");
+  await expect(presets.getByRole("button")).toHaveCount(1);
+  await presets
+    .getByRole("button", { name: "Erase firmware (preserve device data)" })
+    .click();
+  await expect(page.locator("#erase-start")).toHaveValue("0x00000000");
+  await expect(page.locator("#erase-end")).toHaveValue("0x001D8000");
+  expect(state.jobs).toBe(0);
+});
+
+test("restored T1 ranges explain capacity errors and retain a custom read range", async ({
+  page,
+}) => {
+  const state = await openWorkflow(page, "/flash", "en", "light", {
+    activeTab: "erase",
+    selectedChipId: "t1",
+    eraseStartAddr: "0x007CD000",
+    eraseEndAddr: "0x007FDFFF",
+    readStartAddr: "0x00001000",
+    readEndAddr: "0x00010000",
+  });
+  const capacityError = "End address exceeds the flash capacity (0x00200000).";
+  const eraseEnd = page.locator("#erase-end");
+  const eraseButton = page.getByRole("button", {
+    name: "Start erase",
+    exact: true,
+  });
+  await expect(eraseEnd).toHaveValue("0x007FDFFF");
+  await expect(page.locator("#erase-range-error")).toHaveText(capacityError);
+  await expect(eraseButton).toBeDisabled();
+  await expect(eraseEnd).toHaveAttribute(
+    "aria-describedby",
+    "erase-range-error",
+  );
+  await page.getByRole("button", { name: "Advanced features" }).click();
+  await page
+    .getByRole("button", { name: "Erase firmware (preserve device data)" })
+    .click();
+  await expect(page.locator("#erase-range-error")).toHaveCount(0);
+  await expect(eraseButton).toBeEnabled();
+
+  await page.getByRole("tab", { name: "Read", exact: true }).click();
+  const readEnd = page.locator("#read-end");
+  const readButton = page.getByRole("button", {
+    name: "Start read",
+    exact: true,
+  });
+  await expect(page.locator("#read-start")).toHaveValue("0x00001000");
+  await expect(readEnd).toHaveValue("0x00010000");
+  await expect(readButton).toBeEnabled();
+  await readEnd.fill("0x00800000");
+  await expect(page.locator("#read-range-error")).toHaveText(capacityError);
+  await expect(readButton).toBeDisabled();
+  expect(state.jobs).toBe(0);
+});
 
 async function noHorizontalOverflow(page: Page) {
   expect(

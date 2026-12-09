@@ -64,7 +64,7 @@
           <tr><td><code>esp32p4</code></td><td><code>460800</code></td><td><code>115200</code></td><td>16 MiB</td><td><code>fullChip</code></td></tr>
           <tr><td><code>esp32s3</code></td><td><code>460800</code></td><td><code>115200</code></td><td>16 MiB</td><td><code>fullChip</code></td></tr>
           <tr><td><code>t5ai</code> (alias <code>t5</code>)</td><td><code>921600</code></td><td><code>115200</code></td><td>8 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
-          <tr><td><code>t1</code></td><td><code>921600</code></td><td><code>115200</code></td><td>8 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
+          <tr><td><code>t1</code></td><td><code>921600</code></td><td><code>115200</code></td><td>2 MiB</td><td>Erase firmware (preserve device data)</td></tr>
           <tr><td><code>t3</code></td><td><code>921600</code></td><td><code>115200</code></td><td>4 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
           <tr><td><code>t2</code></td><td><code>921600</code></td><td><code>115200</code></td><td>2 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
           <tr><td><code>bk7231n</code></td><td><code>921600</code></td><td><code>115200</code></td><td>2 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
@@ -114,6 +114,7 @@
         <li><strong>By address</strong>: enter start and end addresses (hex); the UI <strong>validates alignment live</strong>.</li>
         <li><strong>Advanced — erase presets</strong>: per-chip predefined ranges, as shown in the <a href="#chip">chip manifest table</a> above (<code>authInfo</code> / <code>fullChipNoRf</code> / <code>fullChip</code> — not every chip has all of them).</li>
       </ul>
+      <p>The T1 firmware erase preset ends at <code>0x001D8000</code> (exclusive), before the known key-value storage and RF calibration regions. To erase T1 authorization data, use a range from the module's firmware partition table.</p>
       <p>Erase preset kinds:</p>
       <table>
         <thead><tr><th>Preset kind</th><th>Meaning</th></tr></thead>

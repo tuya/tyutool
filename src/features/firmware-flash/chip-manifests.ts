@@ -1,6 +1,25 @@
 import { AUTH_ONLY_CHIP_ID, normalizeChipId, type ChipId } from "./constants";
 import type { ErasePresetKind } from "./types";
 
+interface ErasePreset {
+  start: string;
+  end: string;
+  labelKey?: string;
+}
+
+const ERASE_PRESET_LABEL_KEYS: Record<ErasePresetKind, string> = {
+  authInfo: "flash.eraseAuthInfo",
+  fullChipNoRf: "flash.eraseFullChipNoRf",
+  fullChip: "flash.eraseFullChip",
+};
+
+export function erasePresetLabelKey(
+  kind: ErasePresetKind,
+  preset?: ErasePreset,
+): string {
+  return preset?.labelKey ?? ERASE_PRESET_LABEL_KEYS[kind];
+}
+
 export interface ChipManifest {
   /** Rust registry plugin id in `tyutool_core::FlashPluginRegistry`. */
   rustPluginId: string;
@@ -18,9 +37,7 @@ export interface ChipManifest {
    */
   eraseRequires4KAlignment: boolean;
   /** Predefined erase address ranges (chip-family specific; may not include all kinds). */
-  erasePresets: Partial<
-    Record<ErasePresetKind, { start: string; end: string }>
-  >;
+  erasePresets: Partial<Record<ErasePresetKind, ErasePreset>>;
 }
 
 /** Single source of truth for all per-chip parameters. */
@@ -114,11 +131,18 @@ export const CHIP_MANIFEST: Record<ChipId, ChipManifest> = {
     defaultBaudRate: 921600,
     defaultAuthBaudRate: 115200,
     defaultLogBaudRate: 115200,
-    flashSize: "0x00800000", // 8 MiB — same layout as T5AI
+    flashSize: "0x00200000", // 2 MiB on T1-U-HL
     eraseRequires4KAlignment: true,
     erasePresets: {
-      authInfo: { start: "0x007CD000", end: "0x007FDFFF" },
-      fullChipNoRf: { start: "0x00000000", end: "0x007FDFFF" },
+      // The generic BK7238 KVS starts at 0x1D8000, before the RF calibration
+      // sectors at 0x1E0000 (generic BK7238) and 0x1E3000 (Tuya T1).
+      // https://docs.libretiny.eu/boards/generic-bk7238/
+      // https://docs.libretiny.eu/boards/t1-u/
+      fullChipNoRf: {
+        start: "0x00000000",
+        end: "0x001D8000",
+        labelKey: "flash.eraseFirmwarePreserveDeviceData",
+      },
     },
   },
   t3: {

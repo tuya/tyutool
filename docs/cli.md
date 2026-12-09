@@ -273,6 +273,8 @@ tyutool read -d <DEVICE> -f <FILE> [-p <PORT>] [-b <BAUD>] [-s <START>] [-l <LEN
 
 The region read is `start` up to `start + length`. Note that the `0x200000` default is the *whole* flash on a 2 MiB part but only a quarter of a T5AI — pass `-l` when you want a full dump of a larger chip. The output file is **created or overwritten** — there is no confirmation prompt, so mind the path. Reads are performed in whole sectors, so the file can be slightly longer than `--length` when the region does not end on a sector boundary. On BK7231N the dump is CRC-checked against the device before it is saved; T5AI verifies per sector during the read. **GD32VW553 cannot be read**: its download loader offers erase, program and verify and no way to read flash back, so `read -d gd32vw553` fails with that message instead of opening the port.
 
+For Beken chips, `read` rejects a range past the flash capacity when the flash ID is recognized.
+
 ```bash
 # Default 2 MiB from address 0 — on BK7231N/T2/LN882H that is the whole flash
 tyutool read -d bk7231n -f dump.bin
@@ -323,7 +325,7 @@ tyutool erase -d t5ai -p COM3 -s 0x0 -l 0x7FE000
 tyutool erase -d bk7231n -p /dev/ttyUSB0 -s 0x1EE000 -l 0x12000
 ```
 
-The GUI's erase presets are the same ranges per chip; if you are unsure which region holds what, check the preset for your chip in `src/features/firmware-flash/chip-manifests.ts`.
+For Beken chips, `erase` rejects a sector-aligned range past the flash capacity when the flash ID is recognized. The GUI's T1 firmware erase preset ends at the exclusive address `0x001D8000`, before the known KVS and RF calibration regions. The CLI's default erase length is 2 MiB, which covers the entire T1-U-HL flash. To match the GUI preset, use `erase -d t1 -s 0x0 -l 0x001D8000`.
 
 ---
 
@@ -761,7 +763,7 @@ tyutool usb-port-survey | jq '.[] | select(.wouldListInTyutool == false)'
 | `bk7231n` | BK7231N | 921600 | 115200 | 2 MiB (`0x200000`) |
 | `t2` | T2 | 921600 | 115200 | 2 MiB (`0x200000`) |
 | `t3` | T3 | 921600 | **460800** | 4 MiB (`0x400000`) |
-| `t1` | T1 | 921600 | 115200 | 8 MiB (`0x800000`) |
+| `t1` | T1 (T1-U-HL) | 921600 | 115200 | 2 MiB (`0x200000`) |
 | `t5ai` (alias `t5`) | T5AI | 921600 | **460800** | 8 MiB (`0x800000`) |
 | `t9` | T9 | 921600 | **460800** | 8 MiB (`0x800000`) |
 | `ln882h` | LN882H | 115200 | 115200 | 2 MiB (`0x200000`) |
@@ -777,7 +779,7 @@ Values are case-insensitive. Every column matches the GUI's per-chip manifest (`
 
 Beken/T-series operations connect at 115200 before switching to the requested baud. The tool receives and validates the switch acknowledgement at the new baud, falling back to link checks if that acknowledgement is missing or invalid. Passing `-b 115200` keeps the connection at the initial baud and skips this switch.
 
-The flash size is what bounds a sensible `-s`/`-l`; the CLI does not clamp them for you. That file is also where each chip's erase presets live, which is the quickest way to look up where the auth/KV and RF-calibration regions sit on a given part.
+Use the device's flash size when choosing `-s` and `-l`. Beken reads and erases reject out-of-range requests for recognized flash IDs. The GUI's chip-specific erase presets are defined in `src/features/firmware-flash/chip-manifests.ts`.
 
 ## Output modes
 

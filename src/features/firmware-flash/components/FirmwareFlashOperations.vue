@@ -2,7 +2,7 @@
 import { computed, ref, watch, useId } from "vue";
 import { useI18n } from "vue-i18n";
 import { useFirmwareFlashContext } from "../context";
-import { chipManifest } from "../chip-manifests";
+import { chipManifest, erasePresetLabelKey } from "../chip-manifests";
 import type { ErasePresetKind } from "../types";
 import { toRef } from "vue";
 import FlashSegmentTable from "./FlashSegmentTable.vue";
@@ -49,29 +49,25 @@ function copyCredentials() {
   if (uuid || key) void copy(`${uuid}\n${key}`);
 }
 
-/** i18n key for each erase preset kind. */
-const ERASE_PRESET_LABEL_KEYS: Record<ErasePresetKind, string> = {
-  authInfo: "flash.eraseAuthInfo",
-  fullChipNoRf: "flash.eraseFullChipNoRf",
-  fullChip: "flash.eraseFullChip",
-};
-
 /** Active erase presets for the currently selected chip, in definition order. */
 const currentErasePresets = computed(() => {
   const presets = chipManifest(ctx.selectedChipId).erasePresets;
   return (Object.keys(presets) as ErasePresetKind[]).map((kind) => ({
     kind,
-    label: t(ERASE_PRESET_LABEL_KEYS[kind]),
+    label: t(erasePresetLabelKey(kind, presets[kind])),
   }));
 });
 
+const selectedChipId = toRef(ctx, "selectedChipId");
 const { message: eraseAddrError } = useAddrRangeError(
   toRef(ctx, "eraseStartAddr"),
   toRef(ctx, "eraseEndAddr"),
+  selectedChipId,
 );
 const { message: readAddrError } = useAddrRangeError(
   toRef(ctx, "readStartAddr"),
   toRef(ctx, "readEndAddr"),
+  selectedChipId,
 );
 
 const tabsRef = ref<HTMLElement | null>(null);
