@@ -220,6 +220,7 @@ tyutool authorize -p /dev/ttyUSB0 -d esp32</pre>
       <hr>
 
       <h3 id="cmd-serve"><code>serve</code> — WebSocket 服务器（开发/IDE 模式）</h3>
+      <p>请搭配同版本的 <code>serve</code> 和网页端使用。带有 <code>request_id</code> 的串口调试发送请求会收到同一 ID 的写入结果。<code>serial_debug_sent</code> 表示主机写入成功，设备是否执行还需查看回复。若确认前断线，请在重发前核对设备状态。</p>
       <pre>tyutool serve [--port &lt;PORT&gt;]</pre>
       <p>启动一个本地 WebSocket 服务器，用于基于浏览器的烧录操作（供 tuyaopen-ide 使用）。默认端口：<code>9527</code>。</p>
 

@@ -62,6 +62,7 @@ pub enum ClientMessage {
         chip_id: String,
     },
     SerialDebugSend {
+        request_id: Option<String>,
         bytes: Vec<u8>,
     },
     SerialDebugState,
@@ -138,6 +139,9 @@ pub enum ServerMessage {
         chunks: Vec<ArchivedChunk>,
     },
     SerialDebugOpened,
+    SerialDebugSent {
+        request_id: String,
+    },
     SerialDebugClosed,
     SerialDebugStateInfo {
         open: bool,
@@ -597,13 +601,13 @@ async fn handle_connection(
                     },
                 });
             }
-            ClientMessage::SerialDebugSend { bytes } => {
+            ClientMessage::SerialDebugSend { bytes, request_id } => {
                 let guard = debug_session.lock().unwrap();
                 if let Some(s) = guard.as_ref() {
                     if let Err(e) = s.write(&bytes) {
                         let _ = sink_tx.send(ServerMessage::Error {
                             message: e.to_string(),
-                            request_id: None,
+                            request_id,
                         });
                         continue;
                     }
@@ -634,10 +638,13 @@ async fn handle_connection(
                             archived_before,
                         },
                     });
+                    if let Some(request_id) = request_id {
+                        let _ = sink_tx.send(ServerMessage::SerialDebugSent { request_id });
+                    }
                 } else {
                     let _ = sink_tx.send(ServerMessage::Error {
                         message: "serial debug not open".into(),
-                        request_id: None,
+                        request_id,
                     });
                 }
             }
@@ -1376,7 +1383,7 @@ mod tests {
         let msg: ClientMessage =
             serde_json::from_str(r#"{"type":"serial_debug_send","bytes":[1,2,255]}"#).unwrap();
         match msg {
-            ClientMessage::SerialDebugSend { bytes } => assert_eq!(bytes, vec![1, 2, 255]),
+            ClientMessage::SerialDebugSend { bytes, .. } => assert_eq!(bytes, vec![1, 2, 255]),
             other => panic!("expected SerialDebugSend, got {other:?}"),
         }
     }

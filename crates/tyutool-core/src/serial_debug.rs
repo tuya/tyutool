@@ -301,6 +301,8 @@ pub struct SerialDebugArchive {
     capped: bool,
     pending_tx: Vec<u8>,
     pending_rx: Vec<u8>,
+    last_rx_ms: u64,
+    last_tx_ms: u64,
 }
 
 pub struct SerialDebugArchiveReader {
@@ -356,6 +358,9 @@ pub struct SerialDebugFilterPage {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SerialDebugSessionPage {
+    /// A non-consuming snapshot for manual export, outside the paging index.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending: Vec<SerialDebugLine>,
     pub total_lines: u64,
     pub start: u64,
     pub items: Vec<SerialDebugLine>,
@@ -570,6 +575,8 @@ impl SerialDebugArchive {
             capped: false,
             pending_tx: Vec::new(),
             pending_rx: Vec::new(),
+            last_rx_ms: 0,
+            last_tx_ms: 0,
         })
     }
 
@@ -613,6 +620,10 @@ impl SerialDebugArchive {
             Direction::Tx => &mut self.pending_tx,
             Direction::Rx => &mut self.pending_rx,
         };
+        match chunk.direction {
+            Direction::Rx => self.last_rx_ms = chunk.ts_ms,
+            Direction::Tx => self.last_tx_ms = chunk.ts_ms,
+        }
         pending.extend_from_slice(&chunk.bytes);
 
         let mut decoded = Vec::new();
@@ -792,7 +803,27 @@ impl SerialDebugArchive {
         let start = start.min(total_lines);
         let end = start.saturating_add(limit).min(total_lines);
         let line_nos = (start + 1..=end).collect::<Vec<_>>();
+        let mut pending = Vec::new();
+        if start == 0 && !self.capped {
+            for (direction, bytes, ts_ms) in [
+                (LogDirection::Tx, &self.pending_tx, self.last_tx_ms),
+                (LogDirection::Rx, &self.pending_rx, self.last_rx_ms),
+            ] {
+                if !bytes.is_empty() {
+                    pending.push(SerialDebugLine {
+                        line_no: 0,
+                        ts_ms,
+                        direction,
+                        text: String::from_utf8_lossy(bytes)
+                            .trim_end_matches('\r')
+                            .to_owned(),
+                        raw_bytes: Some(bytes.clone()),
+                    });
+                }
+            }
+        }
         Ok(SerialDebugSessionPage {
+            pending,
             total_lines,
             start,
             items: self.read_lines(&line_nos)?,
@@ -3000,6 +3031,15 @@ mod tests {
             .unwrap();
         assert_eq!(archive.total_lines(), 0, "neither side ended in a newline");
 
+        let snapshot = archive.read_page(0, 50).unwrap();
+        assert!(snapshot.items.is_empty());
+        assert_eq!(snapshot.pending[0].text, "who");
+        assert_eq!(snapshot.pending[1].ts_ms, 2);
+        assert_eq!(
+            snapshot.pending[1].raw_bytes.as_deref(),
+            Some(&b"login: "[..])
+        );
+        assert_eq!(archive.total_lines(), 0);
         let written = archive.finalize_pending_lines(3).unwrap();
 
         assert_eq!(written.len(), 2);

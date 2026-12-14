@@ -49,6 +49,7 @@ async function openWorkflow(
       const request = JSON.parse(message) as {
         type: string;
         bytes?: number[];
+        request_id?: string;
         job?: { mode?: string };
       };
       if (request.type === "list_ports") {
@@ -63,6 +64,12 @@ async function openWorkflow(
         socket.send(JSON.stringify({ type: "serial_debug_closed" }));
       } else if (request.type === "serial_debug_send") {
         state.sent.push(request.bytes ?? []);
+        socket.send(
+          JSON.stringify({
+            type: "serial_debug_sent",
+            request_id: request.request_id,
+          }),
+        );
       } else if (request.type === "run_job") {
         state.jobs++;
         if (state.outcome === "success" && request.job?.mode === "read")
@@ -421,6 +428,7 @@ test("reboot control dropdown opens without scanning and updates while expanded"
 }) => {
   const state = await openWorkflow(page, "/serial-debug");
   await expect(page.locator("#sd-port")).toContainText("MOCK_PORT_1");
+  await page.locator(".device-menu summary").click();
   await page.getByRole("button", { name: "Change", exact: true }).click();
   const port = page.getByRole("combobox", {
     name: "Control port",
@@ -527,12 +535,12 @@ for (const locale of ["en", "zh-CN"])
       await expect.poll(() => state.sent).toEqual([[0xe4, 0xb8, 0xad, 13, 10]]);
       await page.locator(".mode-btn").filter({ hasText: "Hex" }).click();
       await input.fill("41, 42; F!");
+      await expect(send).toBeDisabled();
+      await input.fill("0x41, 0x42");
       await expect(preview).toContainText(
         locale === "en" ? "2 bytes" : "2 字节",
       );
-      await expect(preview).toContainText(
-        locale === "en" ? "1 trailing Hex" : "忽略末尾 1",
-      );
+      await expect(preview).toContainText("41 42");
       await send.click();
       await expect.poll(() => state.sent.at(-1)).toEqual([65, 66]);
       await page.locator(".history-wrap > button").click();

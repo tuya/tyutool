@@ -181,6 +181,15 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
   const parity = ref(DEFAULT_PARITY);
   const stopBits = ref(DEFAULT_STOP_BITS);
   const autoRelease = ref(false);
+  const autoReconnect = ref(false),
+    retryPort = ref("");
+  watch(
+    [port, autoReconnect],
+    () => {
+      retryPort.value = "";
+    },
+    { flush: "sync" },
+  );
   const pendingResume = ref(false);
   const rebootControlPort = ref("");
   const rebootChipId = ref("");
@@ -309,6 +318,20 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
   // ── send ─────────────────────────────────────────────────────────────
   const sendMode = ref<SendMode>("ascii");
   const sendAppendCrlf = ref(true);
+  const singleEnding = ref<"CR" | "LF">();
+  const ending = computed({
+    get: () => (sendAppendCrlf.value ? "CRLF" : (singleEnding.value ?? "none")),
+    set: (v: string) => {
+      sendAppendCrlf.value = v === "CRLF";
+      singleEnding.value = v === "CR" || v === "LF" ? v : undefined;
+    },
+  });
+  const tail = computed(
+    () => ({ CRLF: "\r\n", CR: "\r", LF: "\n", none: "" })[ending.value] ?? "",
+  );
+  const rxBytes = ref(0),
+    txBytes = ref(0);
+
   const sendInput = ref("");
   const sendHistory = ref<SendHistoryEntry[]>([]);
   const sending = ref(false);
@@ -317,7 +340,7 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
   >(null);
   let sendDraftRevision = 0;
   watch(
-    [sendInput, sendMode, sendAppendCrlf],
+    [sendInput, sendMode, sendAppendCrlf, singleEnding],
     () => {
       sendDraftRevision += 1;
       sendError.value = null;
@@ -633,6 +656,8 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
       // (archivedBefore, archivedBefore + appended].
       const archivedBefore = chunk.archivedBefore ?? UNARCHIVED;
       const dir = chunk.direction as "tx" | "rx";
+      if (dir === "rx") rxBytes.value += chunk.bytes.length;
+      else txBytes.value += chunk.bytes.length;
       const p = pending[dir];
       appendPendingBytes(p, chunk.bytes);
       while (true) {
@@ -813,6 +838,7 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
 
       lines.value = [];
       receivedLineCount.value = 0;
+      rxBytes.value = txBytes.value = 0;
       archiveLimitReached.value = false;
       filterReadError.value = null;
       pendingPreview.value = [];
@@ -1178,6 +1204,7 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
           opening.value = false;
         });
         if (reason === "unplugged") {
+          if (autoReconnect.value) retryPort.value = port.value;
           void appendSysLine(t("serialDebug.log.disconnected"));
         }
       },
@@ -1238,6 +1265,7 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     const cfg = buildConfig();
     try {
       await transport.open(cfg);
+      retryPort.value = "";
       open.value = true;
       await appendSysLine(
         t("serialDebug.log.connected", {
@@ -1324,12 +1352,14 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     }
   }
 
-  async function send(): Promise<boolean> {
-    if (!open.value || sending.value) return false;
+  async function send(keepDraft = false): Promise<boolean> {
+    if (!open.value || opening.value || backendStopPromise || sending.value)
+      return false;
     const raw = sendInput.value;
     if (!raw) return false;
     const mode = sendMode.value;
     const appendCrlf = sendAppendCrlf.value;
+    const single = singleEnding.value;
     const draftRevision = sendDraftRevision;
     sending.value = true;
     sendError.value = null;
@@ -1338,11 +1368,6 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
       if (mode === "hex") {
         const r = parseHexInput(raw);
         bytes = r.bytes;
-        if (r.ignoredCount > 0) {
-          await appendSysLine(
-            t("serialDebug.send.hexParseIgnored", { n: r.ignoredCount }),
-          );
-        }
         if (bytes.length === 0) {
           if (sendDraftRevision === draftRevision) {
             sendError.value = { kind: "invalidHex" };
@@ -1350,7 +1375,7 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
           return false;
         }
       } else {
-        const withTail = appendCrlf ? raw + "\r\n" : raw;
+        const withTail = raw + tail.value;
         bytes = new TextEncoder().encode(withTail);
       }
       await transport.send(bytes);
@@ -1360,8 +1385,10 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
         mode,
         appendCrlf,
         Date.now(),
+        single,
       );
-      if (sendDraftRevision === draftRevision) sendInput.value = "";
+      if (!keepDraft && sendDraftRevision === draftRevision)
+        sendInput.value = "";
       return true;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -1693,6 +1720,7 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     showDirBadge.value = data.showDirBadge ?? true;
     sendMode.value = data.sendMode;
     sendAppendCrlf.value = data.sendAppendCrlf;
+    singleEnding.value = data.singleEnding;
     sendHistory.value = data.sendHistory;
     // The archive is created at app start with the compile-time default, so the
     // restored value has to be pushed down once the workspace is known. The
@@ -1728,6 +1756,7 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
             showDirBadge: showDirBadge.value,
             sendMode: sendMode.value,
             sendAppendCrlf: sendAppendCrlf.value,
+            singleEnding: singleEnding.value,
             sendHistory: sendHistory.value,
           });
         }, 450);
@@ -1748,6 +1777,7 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
             archiveLimitMib.value,
             sendMode.value,
             sendAppendCrlf.value,
+            singleEnding.value,
             autoSave.value,
             autoSaveDir.value,
             autoSaveTimestamp.value,
@@ -1805,6 +1835,8 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     parity,
     stopBits,
     autoRelease,
+    autoReconnect,
+    retryPort,
     pendingResume,
     rebootControlPort,
     rebootChipId,
@@ -1839,6 +1871,10 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     historyEntryOffsetLines,
     sendMode,
     sendAppendCrlf,
+    ending,
+    tail,
+    rxBytes,
+    txBytes,
     sendInput,
     sendHistory,
     toggleFavoriteCommand,

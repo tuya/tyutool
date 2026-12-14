@@ -7,7 +7,44 @@ import SerialDebugLogView from "./components/SerialDebugLogView.vue";
 import SerialDebugSendBar from "./components/SerialDebugSendBar.vue";
 import SerialDebugRxSelectionHexPopup from "./components/SerialDebugRxSelectionHexPopup.vue";
 
+import { ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import SerialDebugAux from "./components/SerialDebugAux.vue";
+const { t } = useI18n();
 const s = useSerialDebugStore();
+const aux = ref(false);
+const auxPort = ref("");
+const auxMounted = ref(false);
+const rx = ref(0),
+  tx = ref(0);
+watch(
+  () => s.open,
+  (open, _, cleanup) => {
+    rx.value = tx.value = 0;
+    if (!open) return;
+    let lastRx = s.rxBytes,
+      lastTx = s.txBytes,
+      lastTime = performance.now();
+    const timer = setInterval(() => {
+      const now = performance.now();
+      const elapsed = Math.max(now - lastTime, 1);
+      rx.value = Math.max(
+        0,
+        Math.round(((s.rxBytes - lastRx) * 1000) / elapsed),
+      );
+      tx.value = Math.max(
+        0,
+        Math.round(((s.txBytes - lastTx) * 1000) / elapsed),
+      );
+      lastRx = s.rxBytes;
+      lastTx = s.txBytes;
+      lastTime = now;
+    }, 1000);
+    cleanup(() => clearInterval(timer));
+  },
+  { immediate: true },
+);
+
 useSerialAutoSave(s);
 </script>
 
@@ -21,7 +58,45 @@ useSerialAutoSave(s);
       exportTitle="serial-debug-main"
       @clear="s.clear()"
     />
-    <SerialDebugSendBar />
+    <SerialDebugAux v-if="auxMounted" v-show="aux" @status="auxPort = $event" />
+    <SerialDebugSendBar>
+      <div
+        class="flex w-full flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--ty-border)] pt-1 text-xs text-[var(--ty-text-muted)]"
+      >
+        <span class="font-mono tabular-nums"
+          >RX {{ s.rxBytes }} B · {{ rx }} B/s</span
+        >
+        <span class="font-mono tabular-nums"
+          >TX {{ s.txBytes }} B · {{ tx }} B/s</span
+        >
+        <button
+          class="ml-auto hover:underline"
+          :aria-pressed="s.hexView"
+          @click="s.hexView = !s.hexView"
+        >
+          RX/TX · {{ s.hexView ? "Hex" : "ASCII" }}
+        </button>
+        <label class="flex items-center gap-1"
+          ><input type="checkbox" v-model="s.autoReconnect" />{{
+            t(
+              s.retryPort
+                ? "serialDebug.tools.retrying"
+                : "serialDebug.tools.reconnect",
+            )
+          }}</label
+        >
+        <button
+          class="rounded border border-[var(--ty-border)] px-2 py-1 hover:bg-[var(--ty-surface-muted)]"
+          :aria-expanded="aux"
+          @click="
+            auxMounted = true;
+            aux = !aux;
+          "
+        >
+          {{ t("serialDebug.tools.aux") }} {{ auxPort }}
+        </button>
+      </div>
+    </SerialDebugSendBar>
     <SerialDebugRxSelectionHexPopup />
   </div>
 </template>

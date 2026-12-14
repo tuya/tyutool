@@ -550,9 +550,32 @@
       "expandPaths": "Show full paths",
       "collapsePaths": "Collapse paths",
       "copyPath": "Copy output path"
-    }
+    },
+    "expandLog": "Expand log",
+    "restoreLog": "Restore layout",
+    "resizeLog": "Resize log panel"
   },
   "serialDebug": {
+    "tools": {
+      "offline": "Serial service disconnected or timed out. Reconnect to continue.",
+      "unconfirmed": "Write not confirmed. Check the device before retrying.",
+      "ending": "Line ending",
+      "options": "Commands",
+      "stop": "Stop repeat",
+      "interval": "Interval",
+      "repeat": "Repeat send",
+      "crc": "Append CRC-16/MODBUS",
+      "quick": "Favorites",
+      "pause": "Pause display",
+      "raw": "Save raw RX bytes",
+      "noRaw": "No RX bytes available or raw data missing.",
+      "reconnect": "Auto-reconnect",
+      "retrying": "Reconnecting",
+      "aux": "Second port",
+      "busy": "Port busy",
+      "more": "Device actions",
+      "failed": "Incomplete archive"
+    },
     "tool": "Tool",
     "pageTitle": "Serial Debug",
     "introLead": "Realtime terminal.",
@@ -594,7 +617,7 @@
     },
     "send": {
       "inputLabel": "Data to send",
-      "invalidHex": "Enter at least one complete Hex byte.",
+      "invalidHex": "Enter complete Hex bytes, e.g. 55 AA or 0x55, 0xAA.",
       "failed": "Send failed: {msg}. Your input was kept. Try sending again.",
       "placeholder": "Type to send…",
       "sendBtn": "Send",

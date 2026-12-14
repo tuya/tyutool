@@ -1,0 +1,170 @@
+import { test, expect, type Page } from "playwright/test";
+import { readFile } from "node:fs/promises";
+
+async function connect(page: Page) {
+  const writes: { port: string; bytes: number[] }[] = [];
+  let fail = false;
+  const peers = new Map<string, (frame: object) => void>();
+  await page.setViewportSize({ width: 1024, height: 680 });
+  await page.routeWebSocket(/:9527\/?$/, (ws) => {
+    let port = "";
+    const send = (frame: object) => ws.send(JSON.stringify(frame));
+    ws.onMessage((message) => {
+      const m = JSON.parse(String(message));
+      switch (m.type) {
+        case "list_ports":
+          send({ type: "ports", ports: ["COM7", "COM8"] });
+          break;
+        case "serial_debug_open":
+          port = m.cfg.port;
+          peers.set(port, send);
+          send({ type: "serial_debug_opened" });
+          break;
+        case "serial_debug_close":
+          peers.delete(port);
+          send({ type: "serial_debug_closed" });
+          break;
+        case "serial_debug_send":
+          writes.push({ port, bytes: m.bytes });
+          send({
+            type: fail ? "error" : "serial_debug_sent",
+            message: "write failed",
+            request_id: m.request_id,
+          });
+          break;
+        case "serial_debug_session_read_page":
+          send({
+            type: "serial_debug_session_page",
+            request_id: m.request_id,
+            page: {
+              totalLines: 1,
+              start: 0,
+              items: [
+                {
+                  direction: "rx",
+                  tsMs: 1000,
+                  text: "OK",
+                  rawBytes: [79, 75, 13, 10],
+                  lineNo: 1,
+                },
+              ],
+              pending: [
+                {
+                  direction: "rx",
+                  tsMs: 2000,
+                  text: ">",
+                  rawBytes: [62],
+                  lineNo: 0,
+                },
+              ],
+            },
+          });
+          break;
+      }
+    });
+  });
+  await page.goto("/serial-debug");
+  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await expect(page.locator(".conn-status-text")).toHaveText("Connected");
+  return {
+    writes,
+    peers,
+    fail: () => {
+      fail = true;
+    },
+    rx: (port: string, text: string) =>
+      peers.get(port)!({
+        type: "serial_debug_chunk",
+        chunk: {
+          direction: "rx",
+          tsMs: 1000,
+          bytes: Array.from(new TextEncoder().encode(text)),
+        },
+      }),
+  };
+}
+test("paused view keeps receiving and both exports include the pending tail", async ({
+  page,
+}) => {
+  const client = await connect(page);
+  await page.getByRole("button", { name: "Pause display" }).click();
+  client.rx("COM7", "OK\r\n>");
+  await expect(page.getByText(/RX 5 B/)).toBeVisible();
+  await expect(page.locator(".pane")).not.toContainText("OK");
+  await page.locator(".paused-badge").click();
+  await expect(page.locator(".pane")).toContainText("OK");
+  for (const name of ["Save log", "Save raw RX bytes"]) {
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name, exact: true }).click(),
+    ]);
+    const data = await readFile(await download.path());
+    if (name === "Save log") expect(data.toString()).toMatch(/OK\n.*>$/);
+    else expect([...data]).toEqual([79, 75, 13, 10, 62]);
+  }
+});
+test("second port is isolated, repeat stops on editing and failed sends retain the draft", async ({
+  page,
+}) => {
+  const client = await connect(page);
+  await page.getByRole("button", { name: "Second port" }).click();
+  const aux = page.locator(".aux");
+  await aux.getByRole("button", { name: "Open" }).click();
+  await expect(aux.getByRole("button", { name: "Close" })).toBeVisible();
+  client.rx("COM8", "Aux only");
+  await expect(aux).toContainText("Aux only");
+  await expect(page.locator(".pane")).not.toContainText("Aux only");
+  await aux.locator("input:not([type])").fill("AT");
+  await aux.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => client.writes[0]?.port).toBe("COM8");
+  const input = page.locator(".send-bar input[type=text]");
+  await input.fill("PING");
+  await page.getByRole("button", { name: "Commands", exact: true }).click();
+  await page.locator(".send-bar input[type=number]").fill("150");
+  await page.getByRole("button", { name: "Repeat send" }).click();
+  await expect.poll(() => client.writes.length).toBeGreaterThanOrEqual(3);
+  await input.fill("NEXT");
+  await expect(page.locator(".send-bar .btn-primary")).toHaveText("Send");
+  const count = client.writes.length;
+  await page.waitForTimeout(350);
+  expect(client.writes).toHaveLength(count);
+  client.fail();
+  await input.press("Enter");
+  await expect(page.locator(".send-bar [role=alert]")).toContainText(
+    "write failed",
+  );
+  await expect(input).toHaveValue("NEXT");
+});
+test("automatic reconnect retains the chosen port", async ({ page }) => {
+  const client = await connect(page);
+  await page.getByLabel("Auto-reconnect").check();
+  client.peers.get("COM7")!({
+    type: "serial_debug_disconnected",
+    reason: "test",
+  });
+  await expect(page.locator(".conn-status-text")).not.toHaveText("Connected");
+  await expect(page.locator(".conn-status-text")).toHaveText("Connected", {
+    timeout: 6000,
+  });
+  expect(client.peers.has("COM7")).toBe(true);
+});
+
+test("firmware log resizing, expansion and restoration", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.routeWebSocket(/:9527\/?$/, (ws) =>
+    ws.onMessage(() => ws.send(JSON.stringify({ type: "ports", ports: [] }))),
+  );
+  await page.goto("/flash");
+  const splitter = page.getByRole("separator", { name: "Resize log panel" });
+  const log = page.locator(".aside-log-body");
+  const width = () => log.evaluate((el) => el.clientWidth);
+  const initial = await width();
+  await splitter.press("ArrowLeft");
+  await expect.poll(width).toBeGreaterThan(initial);
+  const resized = await width();
+  await page.getByRole("button", { name: "Expand log" }).click();
+  await expect(page.locator(".ops-card")).toBeHidden();
+  await expect.poll(width).toBeGreaterThan(resized);
+  await page.getByRole("button", { name: "Restore layout" }).click();
+  await expect.poll(width).toBe(resized);
+});

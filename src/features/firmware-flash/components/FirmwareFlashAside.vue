@@ -13,7 +13,8 @@ const ctx = useFirmwareFlashContext();
 
 // Only destructure actions — ref state accessed via ctx.xxx for reactivity.
 const { clearLogs, copyLogs, resetFlash } = ctx;
-const emit = defineEmits<{ configure: [op: OpKind] }>();
+defineProps<{ expanded?: boolean }>();
+const emit = defineEmits<{ expand: []; configure: [op: OpKind] }>();
 const hasResult = computed(
   () => ctx.flashPhase === "success" || ctx.flashPhase === "error",
 );
@@ -348,6 +349,15 @@ watch(
             aria-hidden="true"
           />
           {{ t("flash.logTitle") }}
+          <button
+            class="aside-log-btn rounded px-2 py-1 text-sm"
+            type="button"
+            :aria-label="t(expanded ? 'flash.restoreLog' : 'flash.expandLog')"
+            :title="t(expanded ? 'flash.restoreLog' : 'flash.expandLog')"
+            @click="emit('expand')"
+          >
+            {{ expanded ? "↙" : "↗" }}
+          </button>
         </div>
         <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <label

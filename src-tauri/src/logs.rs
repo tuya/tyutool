@@ -164,6 +164,28 @@ pub(crate) fn write_text_file(
 }
 
 #[tauri::command]
+pub(crate) fn write_serial_bytes(
+    path: String,
+    bytes: Vec<u8>,
+    append: bool,
+    registry: State<'_, DialogPathRegistry>,
+) -> Result<(), String> {
+    use std::io::Write;
+    let p = std::path::Path::new(&path);
+    if !registry.is_authorized(p) {
+        return Err("path is not authorized for writing".into());
+    }
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .append(append)
+        .truncate(!append)
+        .open(p)
+        .and_then(|mut file| file.write_all(&bytes))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub(crate) fn append_text_file(
     path: String,
     content: String,

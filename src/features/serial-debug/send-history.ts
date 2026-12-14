@@ -2,7 +2,12 @@ import { MAX_FAVORITE_COMMANDS, MAX_SEND_HISTORY } from "./constants";
 import type { SendHistoryEntry, SendMode } from "./types";
 
 export function sendHistoryKey(entry: SendHistoryEntry): string {
-  return JSON.stringify([entry.text, entry.mode, entry.appendCrlf]);
+  return JSON.stringify([
+    entry.text,
+    entry.mode,
+    entry.appendCrlf,
+    entry.singleEnding,
+  ]);
 }
 
 export function limitSendHistory(
@@ -41,6 +46,11 @@ export function parseSendHistory(raw: unknown): SendHistoryEntry[] {
             ? false
             : rec.appendCrlf
           : null,
+      ...(rec.mode === "ascii" &&
+      rec.appendCrlf === false &&
+      (rec.singleEnding === "LF" || rec.singleEnding === "CR")
+        ? { singleEnding: rec.singleEnding }
+        : {}),
       lastSentAt:
         Number.isFinite(rec.lastSentAt) &&
         rec.lastSentAt > 0 &&
@@ -68,11 +78,15 @@ export function recordSendHistory(
   mode: SendMode,
   appendCrlf: boolean,
   now: number,
+  singleEnding?: "CR" | "LF",
 ): SendHistoryEntry[] {
   const entry: SendHistoryEntry = {
     text,
     mode,
     appendCrlf: mode === "hex" ? false : appendCrlf,
+    ...(mode === "ascii" && !appendCrlf && singleEnding
+      ? { singleEnding }
+      : {}),
     lastSentAt: now,
     sendCount: 1,
     favorite: false,

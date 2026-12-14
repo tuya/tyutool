@@ -82,12 +82,12 @@ for (const locale of ["en", "zh-CN"])
       await expect(
         page.locator(".mode-btn").filter({ hasText: "Hex" }),
       ).toHaveAttribute("aria-pressed", "true");
-      await expect(page.locator(".check-row input")).not.toBeChecked();
+      await expect(page.locator(".check-row")).toHaveCount(0);
       await page.locator(".restore-draft").click();
       await expect(page.locator(".send-bar input[type=text]")).toHaveValue(
         "UNSENT",
       );
-      await expect(page.locator(".check-row input")).toBeChecked();
+      await expect(page.locator(".check-row")).toHaveValue("CRLF");
       await page.locator(".history-wrap > button").click();
       await page.keyboard.press("Escape");
       await expect(panel).toHaveCount(0);
