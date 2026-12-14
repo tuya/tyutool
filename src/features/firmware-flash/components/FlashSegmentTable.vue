@@ -111,7 +111,7 @@ const segmentErrors = computed<Record<string, string>>(() => {
 <template>
   <div
     ref="rootRef"
-    class="ops-range-block relative @container rounded-xl p-3"
+    class="relative @container py-1"
     aria-labelledby="flash-segments-title"
   >
     <p id="flash-segments-title" class="ty-block-label mb-2.5">

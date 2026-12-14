@@ -570,53 +570,33 @@ describe("useSerialDebugStore.send", () => {
     },
   );
 
-  it("keeps odd Hex warning/drop behavior and guards the warning await", async () => {
-    let finishWarning!: () => void;
-    vi.spyOn(fake, "appendSysLine").mockImplementation(
-      () =>
-        new Promise<number | null>((resolve) => {
-          finishWarning = () => resolve(null);
-        }),
-    );
-    const s = useSerialDebugStore();
-    s.open = true;
-    s.sendMode = "hex";
-    s.sendInput = "AA,bb;C";
-    const pending = s.send();
-    expect(s.sending).toBe(true);
-    await s.send();
-    expect(s.lines).toHaveLength(1);
-    expect(s.lines[0].direction).toBe("sys");
-    expect(fake.sent).toHaveLength(0);
-    finishWarning();
-    await pending;
-    expect(fake.sent.map((bytes) => Array.from(bytes))).toEqual([[0xaa, 0xbb]]);
-    expect(s.sendInput).toBe("");
-    expect(s.sendError).toBeNull();
-    expect(s.sending).toBe(false);
-  });
-
-  it("does not mark an edited Hex draft invalid after its old warning settles", async () => {
-    let finishWarning!: () => void;
-    vi.spyOn(fake, "appendSysLine").mockImplementation(
-      () =>
-        new Promise<number | null>((resolve) => {
-          finishWarning = () => resolve(null);
-        }),
-    );
-    const s = useSerialDebugStore();
-    s.open = true;
-    s.sendMode = "hex";
-    s.sendInput = "F";
-    const pending = s.send();
-    s.sendInput = "FF";
-    finishWarning();
-    await pending;
-    expect(fake.sent).toHaveLength(0);
-    expect(s.sendInput).toBe("FF");
-    expect(s.sendError).toBeNull();
-    expect(s.sending).toBe(false);
-  });
+  it.each(["AA,bb;C", "F", "AA ZZ BB"])(
+    "rejects the entire invalid draft %s",
+    async (draft) => {
+      const s = useSerialDebugStore();
+      s.open = true;
+      s.sendMode = "hex";
+      s.sendInput = draft;
+      expect(await s.send()).toBe(false);
+      expect(fake.sent).toHaveLength(0);
+      expect(s.sendInput).toBe(draft);
+      expect(s.sendError?.kind).toBe("invalidHex");
+      s.sendInput = "FF";
+      expect(s.sendError).toBeNull();
+    },
+  );
+  it.each(["CR", "LF"] as const)(
+    "remembers and sends a single %s",
+    async (ending) => {
+      const s = useSerialDebugStore();
+      s.open = true;
+      s.sendInput = "AT";
+      s.ending = ending;
+      expect(await s.send()).toBe(true);
+      expect([...fake.sent[0]]).toEqual([65, 84, ending === "LF" ? 10 : 13]);
+      expect(s.sendHistory[0].singleEnding).toBe(ending);
+    },
+  );
 
   it("releases the pending guard after rejection and preserves the current draft", async () => {
     let fail!: (error: string) => void;

@@ -81,6 +81,7 @@ export interface SendHistoryEntry {
   /** null for text-only entries saved by older versions. */
   mode: SendMode | null;
   appendCrlf: boolean | null;
+  singleEnding?: "CR" | "LF";
   lastSentAt: number | null;
   sendCount: number;
   favorite: boolean;
@@ -142,6 +143,7 @@ export interface SerialDebugFilterLinePage {
 }
 
 export interface SerialDebugSessionPage {
+  pending?: SerialDebugLine[];
   totalLines: number;
   start: number;
   items: SerialDebugLine[];

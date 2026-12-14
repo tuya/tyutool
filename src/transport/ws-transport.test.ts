@@ -758,13 +758,61 @@ describe("serialDebugOpen / send / close", () => {
     await flush();
     const ws = latest();
     ws.open();
+    await flush();
+    const { request_id } = ws.lastSent as { request_id: string };
+    ws.recv({ type: "serial_debug_sent", request_id });
     await p;
     expect(ws.lastSent).toEqual({
+      request_id: expect.any(String),
       type: "serial_debug_send",
       bytes: [10, 20, 30],
     });
   });
 
+  it("rejects only the matching failed write and detects socket loss", async () => {
+    const t = new WsTransport();
+    const disconnected = vi.fn();
+    const opening = t.serialDebugOpen(
+      { port: "x" } as never,
+      vi.fn(),
+      vi.fn(),
+      disconnected,
+      vi.fn(),
+      vi.fn(),
+    );
+    const ws = latest();
+    ws.open();
+    await flush();
+    ws.recv({ type: "serial_debug_opened" });
+    await opening;
+    const send = t.serialDebugSend(Uint8Array.of(1));
+    await flush();
+    ws.recv({ type: "serial_debug_sent", request_id: "other" });
+    ws.recv({
+      type: "error",
+      message: "write failed",
+      request_id: (ws.lastSent as { request_id: string }).request_id,
+    });
+    await expect(send).rejects.toThrow("write failed");
+    ws.close();
+    expect(disconnected).toHaveBeenCalledTimes(1);
+  });
+  it("rejects an interrupted open", async () => {
+    const t = new WsTransport();
+    const opening = t.serialDebugOpen(
+      { port: "x" } as never,
+      vi.fn(),
+      vi.fn(),
+      vi.fn(),
+      vi.fn(),
+      vi.fn(),
+    );
+    const ws = latest();
+    ws.open();
+    await flush();
+    ws.close();
+    await expect(opening).rejects.toThrow();
+  });
   it("waits for the final batch and close acknowledgement before detaching", async () => {
     const t = new WsTransport();
     const chunks: unknown[] = [];

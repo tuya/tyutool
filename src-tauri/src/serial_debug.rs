@@ -23,6 +23,98 @@ use tyutool_core::{
     SerialDebugSessionPage, SerialDebugSink,
 };
 
+/// Secondary live console. Polling bounds both IPC load and memory when the
+/// webview is suspended. It does not write to the primary session archive.
+#[derive(Default)]
+pub(crate) struct AuxState {
+    session: StdMutex<Option<SerialDebugSession>>,
+    buffer: Arc<StdMutex<AuxBuffer>>,
+}
+
+#[derive(Default, Serialize)]
+pub(crate) struct AuxBuffer {
+    bytes: Vec<u8>,
+    lost: usize,
+    error: Option<String>,
+}
+
+impl AuxBuffer {
+    fn push(&mut self, bytes: &[u8]) {
+        let n = bytes
+            .len()
+            .min((256 * 1024usize).saturating_sub(self.bytes.len()));
+        self.bytes.extend_from_slice(&bytes[..n]);
+        self.lost += bytes.len() - n;
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn serial_aux_open(
+    state: State<'_, AuxState>,
+    cfg: DebugConfig,
+) -> Result<(), String> {
+    if state.session.lock().map_err(|e| e.to_string())?.is_some() {
+        return Err("already open".into());
+    }
+    let rx = state.buffer.clone();
+    *rx.lock().map_err(|e| e.to_string())? = AuxBuffer::default();
+    let disc = rx.clone();
+    let session = tauri::async_runtime::spawn_blocking(move || {
+        SerialDebugSession::open(
+            cfg,
+            Box::new(move |chunk| {
+                if let Ok(mut b) = rx.lock() {
+                    b.push(&chunk.bytes);
+                }
+            }),
+            Box::new(move |reason| {
+                if let Ok(mut b) = disc.lock() {
+                    b.error = Some(reason);
+                }
+            }),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    let mut slot = state.session.lock().map_err(|e| e.to_string())?;
+    if slot.is_some() {
+        session.close();
+        return Err("already open".into());
+    }
+    *slot = Some(session);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn serial_aux_read(state: State<'_, AuxState>) -> Result<AuxBuffer, String> {
+    let mut b = state.buffer.lock().map_err(|e| e.to_string())?;
+    Ok(std::mem::take(&mut *b))
+}
+
+#[tauri::command]
+pub(crate) fn serial_aux_send(state: State<'_, AuxState>, bytes: Vec<u8>) -> Result<(), String> {
+    state
+        .session
+        .lock()
+        .map_err(|e| e.to_string())?
+        .as_ref()
+        .ok_or("port closed")?
+        .write(&bytes)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub(crate) async fn serial_aux_close(state: State<'_, AuxState>) -> Result<(), String> {
+    let session = state.session.lock().map_err(|e| e.to_string())?.take();
+    if let Some(session) = session {
+        tauri::async_runtime::spawn_blocking(move || session.close())
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 pub(crate) struct DebugState {
     pub session: Arc<StdMutex<Option<SerialDebugSession>>>,
     pub archive: Arc<StdMutex<SerialDebugArchive>>,
@@ -721,6 +813,17 @@ mod tests {
         );
         drop(first);
         assert!(SerialDebugLifecycleReservation::acquire(&busy).is_ok());
+    }
+
+    #[test]
+    fn aux_buffer_reports_dropped_bytes_and_recovers_after_drain() {
+        let mut b = super::AuxBuffer::default();
+        b.push(&vec![1; 256 * 1024 + 5]);
+        b.push(&[2, 3]);
+        assert_eq!(b.bytes.len(), 256 * 1024);
+        assert_eq!(std::mem::take(&mut b).lost, 7);
+        b.push(&[4]);
+        assert_eq!(b.bytes, vec![4]);
     }
 
     fn clear_test_state(dir: &Path) -> DebugState {

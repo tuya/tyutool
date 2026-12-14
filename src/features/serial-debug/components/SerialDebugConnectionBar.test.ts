@@ -340,12 +340,14 @@ describe("SerialDebugConnectionBar reboot target UI", () => {
       )!.disabled,
     ).toBe(true);
   });
-  it("closes the reboot dialog with Escape and restores focus to Change", async () => {
+  it("closes the reboot dialog with Escape and returns focus to the visible device menu", async () => {
     mountComponent();
     await flush();
     const change = [...host!.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("Change"),
     )!;
+    const menu = host!.querySelector("details")!;
+    menu.open = true;
     change.focus();
     change.click();
     await flush();
@@ -360,6 +362,7 @@ describe("SerialDebugConnectionBar reboot target UI", () => {
     );
     await flush();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(document.activeElement).toBe(change);
+    expect(menu.open).toBe(false);
+    expect(document.activeElement).toBe(menu.querySelector("summary"));
   });
 });

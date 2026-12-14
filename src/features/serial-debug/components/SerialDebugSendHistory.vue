@@ -62,7 +62,7 @@ watch([visible, selected], () => {
 function settings(entry: SendHistoryEntry): string {
   if (entry.mode === null) return t("serialDebug.history.unknownSettings");
   if (entry.mode === "hex") return "Hex";
-  return `ASCII · ${entry.appendCrlf ? "CRLF" : t("serialDebug.history.noNewline")}`;
+  return `ASCII · ${entry.appendCrlf ? "CRLF" : (entry.singleEnding ?? t("serialDebug.history.noNewline"))}`;
 }
 const dateFormatter = computed(
   () =>
@@ -249,8 +249,9 @@ onUnmounted(() => document.removeEventListener("mousedown", outside));
         </div>
         <div v-if="selected" class="history-preview">
           <div class="preview-heading">
-            <strong>{{ t("serialDebug.history.preview") }}</strong
-            ><span>{{ settings(selected) }}</span>
+            <strong>{{ t("serialDebug.history.preview") }}</strong><span>{{
+              settings(selected)
+            }}</span>
           </div>
           <pre>{{ selected.text }}</pre>
           <p class="history-meta">
@@ -314,8 +315,9 @@ onUnmounted(() => document.removeEventListener("mousedown", outside));
         </div>
       </div>
       <div class="history-footer">
-        <span>{{ t("serialDebug.history.keys") }}</span
-        ><span role="status">{{ notice }}</span>
+        <span>{{ t("serialDebug.history.keys") }}</span><span role="status">{{
+          notice
+        }}</span>
       </div>
     </section>
   </Teleport>

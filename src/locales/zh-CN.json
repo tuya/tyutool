@@ -550,9 +550,32 @@
       "expandPaths": "展开完整路径",
       "collapsePaths": "收起路径",
       "copyPath": "复制输出路径"
-    }
+    },
+    "expandLog": "展开日志",
+    "restoreLog": "还原布局",
+    "resizeLog": "调整日志宽度"
   },
   "serialDebug": {
+    "tools": {
+      "offline": "串口服务已断开或超时，请重新连接。",
+      "unconfirmed": "未确认写入结果，重试前请检查设备。",
+      "ending": "换行符",
+      "options": "指令",
+      "stop": "停止定时",
+      "interval": "间隔",
+      "repeat": "定时发送",
+      "crc": "追加 CRC-16/MODBUS",
+      "quick": "常用指令",
+      "pause": "暂停显示",
+      "raw": "保存接收原始数据",
+      "noRaw": "没有可用的接收字节或原始数据缺失。",
+      "reconnect": "自动重连",
+      "retrying": "重连中",
+      "aux": "第二串口",
+      "busy": "串口已占用",
+      "more": "设备操作",
+      "failed": "归档数据不完整"
+    },
     "tool": "工具",
     "pageTitle": "串口调试",
     "introLead": "实时终端。",
@@ -594,7 +617,7 @@
     },
     "send": {
       "inputLabel": "发送内容",
-      "invalidHex": "请输入至少一个完整的十六进制字节。",
+      "invalidHex": "请输入完整的十六进制字节，例如 55 AA 或 0x55, 0xAA。",
       "failed": "发送失败：{msg}。已保留输入内容，请重试。",
       "placeholder": "输入内容…",
       "sendBtn": "发送",

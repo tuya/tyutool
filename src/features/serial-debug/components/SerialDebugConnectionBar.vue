@@ -26,6 +26,7 @@ import {
   normalizeChipId,
   type ChipId,
 } from "@/features/firmware-flash/constants";
+import { usePortManagerStore } from "@/stores/port-manager";
 import TySelect from "@/components/TySelect.vue";
 import TyBaudRateInput from "@/components/TyBaudRateInput.vue";
 import TyConnectionBar from "@/components/TyConnectionBar.vue";
@@ -37,6 +38,45 @@ const { t } = useI18n();
 
 type RebootDialogMode = "change" | "configure-and-reset";
 
+const deviceMenu = ref<HTMLDetailsElement>();
+function closeMenu() {
+  if (deviceMenu.value) {
+    deviceMenu.value.open = false;
+    deviceMenu.value.querySelector("summary")?.focus();
+  }
+}
+function dismissMenu(event: Event) {
+  const menu = deviceMenu.value;
+  if (menu?.open && !menu.contains(event.target as Node)) menu.open = false;
+}
+onMounted(() => {
+  document.addEventListener("pointerdown", dismissMenu);
+  document.addEventListener("focusin", dismissMenu);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener("pointerdown", dismissMenu);
+  document.removeEventListener("focusin", dismissMenu);
+});
+const pm = usePortManagerStore();
+watch(
+  () => s.retryPort,
+  (target, _, cleanup) => {
+    if (!target) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function retry() {
+      await refreshPorts();
+      if (cancelled || s.port !== target || s.open) return;
+      if (canOpen.value && !pm.currentOwner(target)) await s.openPort();
+      if (!cancelled && !s.open) timer = setTimeout(retry, 3000);
+    }
+    timer = setTimeout(retry, 2000);
+    cleanup(() => {
+      cancelled = true;
+      clearTimeout(timer);
+    });
+  },
+);
 const availablePortRows = ref<TauriSerialPortRow[]>([]);
 
 const allKnownPortRows = computed<TauriSerialPortRow[]>(() => {
@@ -144,7 +184,7 @@ const canOpen = computed(
 );
 
 function selectAvailablePort(): void {
-  if (s.open || s.opening || selectedPortAvailable.value) return;
+  if (s.open || s.opening || s.retryPort || selectedPortAvailable.value) return;
   const preferred =
     availablePortRows.value.find((row) => row.portRole?.trim() === "log") ??
     availablePortRows.value[0];
@@ -300,6 +340,7 @@ onDeactivated(() => {
   // activation's result (or error) through the shared pending request.
   if (portsLoading.value) serialPortDiscovery.invalidate();
   portsGeneration++;
+  if (deviceMenu.value) deviceMenu.value.open = false;
   portsLoading.value = false;
   showSettings.value = false;
   showRebootTargetDialog.value = false;
@@ -307,7 +348,10 @@ onDeactivated(() => {
 </script>
 
 <template>
-  <TyConnectionBar :aria-label="t('serialDebug.pageTitle')">
+  <TyConnectionBar
+    class="debug-connection"
+    :aria-label="t('serialDebug.pageTitle')"
+  >
     <template #icon>
       <div
         class="conn-icon-wrap flex size-10 shrink-0 items-center justify-center rounded-xl"
@@ -386,35 +430,49 @@ onDeactivated(() => {
         {{ t("serialDebug.conn.settings") }}
       </button>
 
-      <div class="flex items-center gap-2">
-        <button
-          type="button"
-          class="conn-btn-action flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all duration-150"
-          :disabled="!s.port.trim() && allKnownPortRows.length === 0"
-          :aria-label="t('serialDebug.conn.deviceReset')"
-          :title="t('serialDebug.conn.deviceResetHint')"
-          @click="triggerDeviceReset"
+      <details
+        ref="deviceMenu"
+        class="device-menu relative"
+        @keydown.esc="closeMenu"
+      >
+        <summary
+          class="conn-btn-action cursor-pointer rounded-lg px-2 py-2 text-xs font-semibold"
         >
-          <FontAwesomeIcon
-            :icon="['fas', 'power-off']"
-            class="size-3.5 shrink-0"
-            aria-hidden="true"
-          />
-          {{ t("serialDebug.conn.deviceReset") }}
-        </button>
-        <span class="text-xs text-[var(--ty-text-muted)]">
-          {{ t("serialDebug.conn.rebootControlPort") }}:
-          {{ rebootControlPortLabel }}
-        </span>
-        <button
-          type="button"
-          class="conn-btn-action rounded-lg px-2.5 py-2 text-xs font-semibold transition-all duration-150"
-          :aria-label="t('serialDebug.conn.changeRebootTarget')"
-          @click="openRebootTargetDialog('change')"
+          {{ t("serialDebug.tools.more") }}
+        </summary>
+        <div
+          class="absolute right-0 z-30 mt-1 flex w-max max-w-96 flex-wrap items-center gap-2 rounded-lg border border-[var(--ty-border)] bg-[var(--ty-surface)] p-2 shadow-lg"
+          @click="closeMenu"
         >
-          {{ t("serialDebug.conn.changeRebootTarget") }}
-        </button>
-      </div>
+          <button
+            type="button"
+            class="conn-btn-action flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all duration-150"
+            :disabled="!s.port.trim() && allKnownPortRows.length === 0"
+            :aria-label="t('serialDebug.conn.deviceReset')"
+            :title="t('serialDebug.conn.deviceResetHint')"
+            @click="triggerDeviceReset"
+          >
+            <FontAwesomeIcon
+              :icon="['fas', 'power-off']"
+              class="size-3.5 shrink-0"
+              aria-hidden="true"
+            />
+            {{ t("serialDebug.conn.deviceReset") }}
+          </button>
+          <span class="text-xs text-[var(--ty-text-muted)]">
+            {{ t("serialDebug.conn.rebootControlPort") }}:
+            {{ rebootControlPortLabel }}
+          </span>
+          <button
+            type="button"
+            class="conn-btn-action rounded-lg px-2.5 py-2 text-xs font-semibold transition-all duration-150"
+            :aria-label="t('serialDebug.conn.changeRebootTarget')"
+            @click="openRebootTargetDialog('change')"
+          >
+            {{ t("serialDebug.conn.changeRebootTarget") }}
+          </button>
+        </div>
+      </details>
 
       <button
         v-if="!s.open"
@@ -548,6 +606,33 @@ onDeactivated(() => {
 </template>
 
 <style scoped>
+.debug-connection {
+  gap: 8px;
+  padding: 8px 10px;
+}
+.debug-connection :deep(.conn-fields) {
+  flex-basis: 18rem;
+  gap: 6px;
+}
+.debug-connection :deep(.conn-fields > div:first-child) {
+  flex: 1;
+  min-width: 7rem;
+}
+.debug-connection :deep(#sd-port) {
+  max-width: 100%;
+}
+@media (max-width: 1180px) {
+  .debug-connection .conn-icon-wrap {
+    display: none;
+  }
+  .debug-connection :deep(.conn-actions) {
+    gap: 4px;
+  }
+  .debug-connection :deep(.conn-actions button) {
+    padding-inline: 8px;
+  }
+}
+
 .field {
   display: flex;
   flex-direction: column;

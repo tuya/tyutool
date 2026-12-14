@@ -85,6 +85,7 @@ function navIndicator(name: string) {
     >
     <aside
       v-if="!hideChrome"
+      :class="{ 'workbench-sidebar-compact': fullBleedMain }"
       class="workbench-sidebar flex w-full min-w-0 shrink-0 flex-col border-[var(--ty-border)] md:h-full md:max-h-none md:border-b-0 md:border-r"
       :aria-label="t('app.mainNav')"
     >
@@ -183,7 +184,7 @@ function navIndicator(name: string) {
         class="main-scroll min-h-0 min-w-0 flex-1 overflow-x-hidden"
         :class="
           fullBleedMain
-            ? 'main-full-height flex flex-col px-3 py-2 sm:px-4 sm:py-3 md:px-6 md:pt-3 md:pb-5 max-lg:overflow-y-auto lg:overflow-hidden'
+            ? 'main-full-height flex flex-col p-2 md:p-0 max-lg:overflow-y-auto lg:overflow-hidden'
             : fullBleedScrollMain
               ? 'overflow-y-auto px-3 py-2 sm:px-4 sm:py-3 md:px-6 md:py-5'
               : 'overflow-y-auto px-4 py-5 sm:px-6 sm:py-6 md:px-6 md:py-5'
@@ -261,16 +262,18 @@ function navIndicator(name: string) {
   .workbench-content {
     margin: 12px 12px 12px 0;
   }
-  .main-full-height {
-    padding-bottom: 0;
+  .workbench-sidebar-compact {
+    height: calc(100% - 16px);
+    max-height: calc(100% - 16px);
+    margin: 8px 0 8px 8px;
+  }
+  .workbench-content-full-height {
+    margin: 8px;
   }
 }
 @media (min-width: 768px) and (max-height: 720px) {
-  .workbench-content {
+  .workbench-content:not(.workbench-content-full-height) {
     margin-block: 0;
-  }
-  .workbench-content-full-height {
-    margin-bottom: 12px;
   }
 }
 @media (min-width: 768px) and (max-width: 1100px) {
@@ -282,7 +285,7 @@ function navIndicator(name: string) {
     gap: 8px;
   }
 }
-.main-scroll {
+.main-scroll:not(.main-full-height) {
   scrollbar-gutter: stable;
 }
 </style>
