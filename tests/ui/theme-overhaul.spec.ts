@@ -793,6 +793,13 @@ for (const viewport of [
     });
     await expect(page.locator(".conn-bar")).toContainText("ESP32-C6");
 
+    const unreadable = page.locator(".flash-map [role=alert]");
+    await expect(unreadable).toHaveCount(1);
+    await expect(unreadable).toContainText(
+      /1、2、3、4、5、6、7、8 段固件不可读/,
+    );
+    await expect(page.getByRole("button", { name: /开始烧录/ })).toBeDisabled();
+
     const metrics = await page.evaluate(() => {
       const documentElement = document.documentElement;
       const main = document.querySelector<HTMLElement>("#app-main")!;

@@ -281,6 +281,7 @@
       "error": "无法烧录",
       "warning": "请核对",
       "checking": "正在检查第 {n} 段固件…",
+      "unreadableSegments": "第 {segments} 段固件不可读，请重新选择文件。",
       "unreadable": "第 {n} 段固件不可读，请重新选择文件。",
       "changed": "第 {n} 段固件已更改，已停止烧录。请重新选择文件并核对地址。",
       "invalid": "第 {n} 段地址无效。",
