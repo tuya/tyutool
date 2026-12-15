@@ -40,6 +40,11 @@
         <figcaption>Top connection bar: serial port, baud, chip selector, status dot</figcaption>
       </figure>
 
+      <h3 id="projects">Free mode and project profiles</h3>
+      <p>Your existing settings stay in <strong>Free mode</strong>. For recurring setups, select the mode or project name in the sidebar and choose <strong>Save as project</strong>. Name the copy to start using it. Free mode and each project save changes independently. The last active setup is restored on startup.</p>
+      <p>Projects store chip and port settings, firmware paths, segment addresses, read and erase settings, serial debug options and favorite commands. UUIDs, AuthKeys and ordinary traffic history are excluded. Finish running tasks and close ports before switching. Preview the ports and segments, then switch without connecting or flashing. Deleting a project removes only its local settings.</p>
+      <p>Share settings using JSON. The file excludes local file paths, favorite commands and firmware contents. After importing, select the firmware again and check the ports and addresses. In a browser, select files again after reloading.</p>
+
       <h2 id="connection">2. Connection bar</h2>
       <p>The connection bar sits at the top of the page and gathers every device-link control:</p>
       <ul>
@@ -110,6 +115,10 @@
       </div>
 
       <p>If flashing fails, the result card suggests checks based on the error and the last reported stage. The segment number appears when available. Expand <strong>Original error</strong> for the device or backend message. Review the settings before starting another flash.</p>
+
+      <h3 id="wsl">Using WSL firmware on Windows</h3>
+      <p>Click <strong>Browse</strong> in the target segment. Enter <code>\\wsl.localhost</code> or <code>\\wsl$</code> in the Windows file picker address bar, open your distribution and select the firmware. You can also paste a full path such as <code>\\wsl.localhost\Ubuntu-24.04\home\dev\build\QIO.bin</code> into the file name field.</p>
+      <p>Local projects retain the distribution and full path. If the file is unavailable, flashing is blocked. Start the distribution, confirm the file exists and choose <strong>Check again</strong>. If the saved image has been rebuilt, select it again and check the segment addresses.</p>
 
       <h2 id="erase">5. Erase tab</h2>
       <p>The Erase tab clears flash regions. Two ways to erase:</p>

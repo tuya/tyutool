@@ -9,6 +9,7 @@ import TyPortActivityIndicator from "@/components/TyPortActivityIndicator.vue";
 import { useFeaturePortIndicators } from "@/features/serial-port-indicators/useFeaturePortIndicators";
 import { useSettingsStore } from "@/stores/settings";
 import { APP_VERSION } from "@/config/app";
+import TyProjectSwitcher from "./TyProjectSwitcher.vue";
 import appLogo from "../../brand/tyutool-data-write-icon.svg";
 
 const route = useRoute();
@@ -102,6 +103,7 @@ function navIndicator(name: string) {
           </p>
         </div>
       </div>
+      <TyProjectSwitcher />
       <nav
         class="workbench-nav flex min-w-0 flex-row gap-1 px-2 md:flex-1 md:flex-col md:overflow-visible"
         role="navigation"

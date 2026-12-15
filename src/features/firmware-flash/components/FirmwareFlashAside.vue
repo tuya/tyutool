@@ -263,7 +263,7 @@ watch(
         <button
           type="button"
           class="ty-btn-secondary min-h-8 rounded-lg px-2.5 py-1.5 font-medium"
-          @click="resetFlash"
+          @click="resetFlash()"
         >
           {{ t("flash.clearResult") }}
         </button>

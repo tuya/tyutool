@@ -13,6 +13,7 @@ import {
   erasePresetLabelKey,
   rustPluginIdForChip,
 } from "@/features/firmware-flash/chip-manifests";
+import { wslDistribution } from "@/features/firmware-flash/wsl-path";
 import { useFlashLog } from "@/features/firmware-flash/useFlashLog";
 import { useFlashProgress } from "@/features/firmware-flash/useFlashProgress";
 import { useFlashConnection } from "@/features/firmware-flash/useFlashConnection";
@@ -143,6 +144,7 @@ export const useFlashStore = defineStore("flash", () => {
   const authorizeAuthKey = ref("");
   /** Opt-in: only when true are authorizeUuid/authorizeAuthKey persisted. */
   const rememberAuth = ref(false);
+  const projectMode = ref(false);
   const autoConnected = ref(false);
 
   let progressTimer: ReturnType<typeof setInterval> | null = null;
@@ -323,9 +325,11 @@ export const useFlashStore = defineStore("flash", () => {
     seg: FlashSegment,
     path: string,
     file: File | null,
+    preserveEnd = false,
   ) {
     const ticket = Symbol();
     pendingInspections.set(seg, ticket);
+    if (!preserveEnd) seg.expectedSha256 = undefined;
     seg.firmwarePath = path;
     seg.firmwareFile = file;
     seg.inspection = undefined;
@@ -337,7 +341,7 @@ export const useFlashStore = defineStore("flash", () => {
       if (pendingInspections.get(seg) !== ticket) return;
       seg.inspection = info;
       const start = parseHexAddr(seg.startAddr);
-      if (start !== null)
+      if (!preserveEnd && start !== null)
         seg.endAddr = formatBigIntAddrHex(start + BigInt(info.size));
     } catch {
       // The plan explains how to recover from a missing or unreadable file.
@@ -357,6 +361,26 @@ export const useFlashStore = defineStore("flash", () => {
     return { startAddr: normalized, endAddr: normalized };
   }
 
+  async function retryWslFirmware() {
+    if (!isTauriRuntime() || busy.value) return;
+    await Promise.all(
+      flashSegments.value
+        .filter(
+          (seg) =>
+            wslDistribution(seg.firmwarePath) &&
+            !seg.inspection &&
+            !seg.inspecting,
+        )
+        .map((seg) => {
+          // A first selection made while offline did not get an auto-filled end.
+          const preserveEnd =
+            !!seg.expectedSha256 ||
+            parseHexAddr(seg.endAddr) !== parseHexAddr(seg.startAddr);
+          return selectFirmware(seg, seg.firmwarePath, null, preserveEnd);
+        }),
+    );
+  }
+
   async function onPickFile(index = 0): Promise<void> {
     activeSegmentIndex.value = index;
     const seg = flashSegments.value[index];
@@ -364,7 +388,13 @@ export const useFlashStore = defineStore("flash", () => {
       try {
         const { open } = await import("@tauri-apps/plugin-dialog");
         const { dirname, homeDir } = await import("@tauri-apps/api/path");
-        const existingPath = flashSegments.value[index].firmwarePath.trim();
+        const existingPath =
+          seg.firmwarePath.trim() ||
+          flashSegments.value
+            .slice()
+            .reverse()
+            .find((other) => other.inspection && other.firmwarePath)
+            ?.firmwarePath;
         const defaultPath = existingPath
           ? await dirname(existingPath)
           : await homeDir();
@@ -510,6 +540,7 @@ export const useFlashStore = defineStore("flash", () => {
     selectedChipId,
     connected,
     autoConnected,
+    projectMode,
     busy,
     appendLog,
     onCancelRunningOperation: () => {
@@ -673,8 +704,21 @@ export const useFlashStore = defineStore("flash", () => {
     appendLog(t("flash.err.withMsg", { msg: message }));
   }
 
+  const projectPortMissing = computed(
+    () =>
+      projectMode.value &&
+      !!selectedSerialPort.value &&
+      !isPortFreeChipId(selectedChipId.value) &&
+      !serialPortOptions.value.some(
+        (p) => p.value === selectedSerialPort.value,
+      ),
+  );
+
   async function startOperation(kind: OpKind): Promise<void> {
     if (busy.value) return;
+
+    if (projectPortMissing.value)
+      return rejectPlan(t("flash.err.portUnavailable"));
 
     // ── 1. Input validation ────────────────────────────────────────
     const vErr = validateOperation(kind, operationInput.value);
@@ -980,12 +1024,12 @@ export const useFlashStore = defineStore("flash", () => {
     }
   }
 
-  function resetFlash(): void {
+  function resetFlash(cancelBackend = true): void {
     if (busy.value) {
       // Don't cancel a running operation — only reset idle/success/error state
       return;
     }
-    stopFlash();
+    if (cancelBackend) stopFlash();
     clearOperationResult();
     runningOp.value = null;
     flashPhase.value = "idle";
@@ -1009,7 +1053,9 @@ export const useFlashStore = defineStore("flash", () => {
     }
   }
 
-  function buildWorkspaceSnapshot(): FlashWorkspaceSerialized {
+  function buildWorkspaceSnapshot(
+    includeHashes = projectMode.value,
+  ): FlashWorkspaceSerialized {
     return {
       v: WORKSPACE_VERSION,
       activeTab: activeTab.value,
@@ -1019,6 +1065,9 @@ export const useFlashStore = defineStore("flash", () => {
       flashSegments: flashSegments.value.map((s) => ({
         id: s.id,
         firmwarePath: s.firmwarePath,
+        ...(includeHashes
+          ? { sha256: s.expectedSha256 ?? s.inspection?.sha256 }
+          : {}),
         startAddr: s.startAddr,
         endAddr: s.endAddr,
       })),
@@ -1042,8 +1091,11 @@ export const useFlashStore = defineStore("flash", () => {
    * Restore last session fields from disk (Tauri) or localStorage (web).
    * Call once after Pinia init and before `refreshDevice`, and before `startWorkspacePersistence`.
    */
-  async function loadWorkspace(): Promise<void> {
-    const data = await loadFlashWorkspaceFromStorage();
+  async function loadWorkspace(
+    snapshot?: FlashWorkspaceSerialized,
+    files?: (File | null)[],
+  ): Promise<void> {
+    const data = snapshot ?? (await loadFlashWorkspaceFromStorage());
     if (!data) {
       return;
     }
@@ -1055,10 +1107,11 @@ export const useFlashStore = defineStore("flash", () => {
       }
       selectedBaudRate.value = data.selectedBaudRate;
       activeTab.value = data.activeTab;
-      flashSegments.value = data.flashSegments.map((s) => ({
+      flashSegments.value = data.flashSegments.map((s, i) => ({
         id: s.id,
         firmwarePath: s.firmwarePath,
-        firmwareFile: null,
+        firmwareFile: files?.[i] ?? null,
+        expectedSha256: projectMode.value ? s.sha256 : undefined,
         startAddr: s.startAddr,
         endAddr: s.endAddr,
       }));
@@ -1081,23 +1134,30 @@ export const useFlashStore = defineStore("flash", () => {
     } finally {
       workspaceRestoreMuted.value = false;
     }
-    if (isTauriRuntime()) {
-      for (const seg of flashSegments.value) {
-        if (seg.firmwarePath && !seg.inspection && !seg.inspecting)
-          await selectFirmware(seg, seg.firmwarePath, null);
-      }
+    // Do not block startup or project selection on a sleeping WSL provider.
+    // The plan blocks flashing while any check is pending.
+    for (const seg of flashSegments.value) {
+      if (!seg.firmwarePath || (!isTauriRuntime() && !seg.firmwareFile))
+        continue;
+      const check = selectFirmware(
+        seg,
+        seg.firmwarePath,
+        seg.firmwareFile,
+        !!snapshot,
+      );
+      if (!wslDistribution(seg.firmwarePath)) await check;
     }
     rLog.info("[Flash] Workspace restored from last session");
   }
 
   /** Debounced auto-save of workspace; call once at app startup after `loadWorkspace`. */
-  function startWorkspacePersistence(): void {
+  function startWorkspacePersistence(save = saveFlashWorkspaceToStorage): void {
     if (workspacePersistStarted) {
       return;
     }
     workspacePersistStarted = true;
     const debounced = createDebounced(() => {
-      void saveFlashWorkspaceToStorage(buildWorkspaceSnapshot());
+      void save(buildWorkspaceSnapshot());
     }, 450);
     watch(
       () => ({
@@ -1108,6 +1168,7 @@ export const useFlashStore = defineStore("flash", () => {
         flashSegments: flashSegments.value.map((s) => ({
           id: s.id,
           firmwarePath: s.firmwarePath,
+          sha256: s.inspection?.sha256,
           startAddr: s.startAddr,
           endAddr: s.endAddr,
         })),
@@ -1149,6 +1210,7 @@ export const useFlashStore = defineStore("flash", () => {
   const operationDisabledReasons = computed(() => {
     const reason = (kind: OpKind): string => {
       if (busy.value) return t("flash.operationInProgress");
+      if (projectPortMissing.value) return t("flash.err.portUnavailable");
       if (kind !== "authorize" && selectedChipId.value === AUTH_ONLY_CHIP_ID)
         return t("flash.authorizationOnlyChip");
       if (
@@ -1183,7 +1245,10 @@ export const useFlashStore = defineStore("flash", () => {
   );
 
   /** Read-only auth — only needs a connected port. */
-  const canReadAuth = computed(() => !busy.value && !!selectedSerialPort.value);
+  const canReadAuth = computed(
+    () =>
+      !busy.value && !projectPortMissing.value && !!selectedSerialPort.value,
+  );
 
   const progressCaption = computed(() => {
     if (flashPhase.value !== "running" || !runningOp.value) {
@@ -1235,6 +1300,7 @@ export const useFlashStore = defineStore("flash", () => {
     authorizeUuid,
     authorizeAuthKey,
     rememberAuth,
+    projectMode,
     flashProgress,
     flashPhase,
     flashMessage,
@@ -1258,6 +1324,7 @@ export const useFlashStore = defineStore("flash", () => {
     copyLogs,
     logCopyState,
     logCopyMessage,
+    retryWslFirmware,
     onPickFile,
     onFileChange,
     onPickReadDir,
@@ -1288,6 +1355,7 @@ export const useFlashStore = defineStore("flash", () => {
     progressCaption,
     statusText,
     tabList,
+    buildWorkspaceSnapshot,
     loadWorkspace,
     startWorkspacePersistence,
   };

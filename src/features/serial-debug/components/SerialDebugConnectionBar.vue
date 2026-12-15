@@ -184,6 +184,7 @@ const canOpen = computed(
 );
 
 function selectAvailablePort(): void {
+  if (flashStore.projectMode && s.port) return;
   if (s.open || s.opening || s.retryPort || selectedPortAvailable.value) return;
   const preferred =
     availablePortRows.value.find((row) => row.portRole?.trim() === "log") ??

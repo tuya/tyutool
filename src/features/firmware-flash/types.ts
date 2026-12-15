@@ -41,6 +41,7 @@ export interface FirmwareInspection {
 export interface FlashSegment {
   inspection?: FirmwareInspection;
   inspecting?: boolean;
+  expectedSha256?: string;
   id: string;
   firmwarePath: string;
   firmwareFile: File | null;
