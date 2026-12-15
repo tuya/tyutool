@@ -95,7 +95,7 @@ Logs exist partly so users can file good bug reports. Preserve these guarantees:
   algorithm there, and the budgets at the call site — never fork the function again.
 - **Bounded growth — serial-debug session archive:** the serial-debug archive
   (`{temp_dir}/com.tyutool.shared/serial-debug/serial-debug-session-<ts>-<pid>-<seq>.ndjson`
-  plus its `.idx` sidecar) is a *third* file family with its own bounds, because
+  plus its `.idx` index and `.lock` file) is a *third* file family with its own bounds, because
   a 921600-baud port writes ~1.74 GiB/hour into it. Per session it is size-capped
   (default 256 MiB, user-settable 16–4096 MiB via
   `serial_debug_set_archive_limit` / the `serial_debug_set_archive_limit` WS
@@ -115,9 +115,11 @@ Logs exist partly so users can file good bug reports. Preserve these guarantees:
   `serial-debug-archive-capped` Tauri event / `serial_debug_archive_capped` WS
   message. Across sessions,
   `prune_serial_debug_archives` runs from `SerialDebugArchive::create` and trims
-  the directory to ≤20 file pairs / ≤1 GiB, oldest mtime first. It selects on the
+  the directory toward ≤20 sessions / ≤1 GiB, oldest mtime first.
+  Active writers and snapshot readers hold the session lock across processes.
+  Pruning skips locked sessions even if the budget is temporarily exceeded. It selects on the
   `serial-debug-session-` **stem prefix**, never on the `.idx` extension: live
-  filter match indexes (`serial-debug-filter-*.idx`) share the directory and an
+  filter match indexes (unique timestamp, PID and sequence per filter) share the directory and an
   extension-keyed sweep would delete them mid-session.
 - **Archive isolation:** the session archive is deliberately *not* in
   `app_log_dir()` and has neither a `.log` extension nor a `tyutool-` prefix, so

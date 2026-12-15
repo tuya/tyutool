@@ -114,6 +114,32 @@ function latest(): MockWebSocket {
   return MockWebSocket.instances[MockWebSocket.instances.length - 1];
 }
 
+it("keeps filter updates independent of a live port across socket replacements", async () => {
+  const t = new WsTransport();
+  const updated = vi.fn(),
+    replaced = vi.fn();
+  const stop = t.onSerialDebugFilterUpdated(updated);
+  t.onSessionReplaced(replaced);
+  const frame = {
+    type: "serial_debug_filter_updated",
+    def: { id: "f" },
+    stats: { status: "complete" },
+  };
+  for (let n = 0; n < 2; n++) {
+    const ready = t.isAvailable();
+    const ws = latest();
+    ws.open();
+    await ready;
+    expect(replaced).toHaveBeenCalledTimes(n);
+    ws.recv(frame);
+    expect(updated).toHaveBeenCalledTimes(n + 1);
+    if (n === 0) ws.fireClose();
+  }
+  stop();
+  latest().recv(frame);
+  expect(updated).toHaveBeenCalledTimes(2);
+});
+
 describe("filter creation request lifecycle", () => {
   it.each(["close", "error", "send"])(
     "rejects and removes temporary listeners after %s failure",
@@ -652,7 +678,6 @@ describe("serialDebugOpen / send / close", () => {
       (batch) => chunkBatches.push(batch),
       (r) => disconnects.push(r),
       () => {},
-      () => {},
     );
     await flush();
     const ws = latest();
@@ -680,7 +705,6 @@ describe("serialDebugOpen / send / close", () => {
       { port: "x" } as never,
       (c) => chunks.push(c),
       (batch) => chunkBatches.push(batch),
-      () => {},
       () => {},
       () => {},
     );
@@ -716,7 +740,6 @@ describe("serialDebugOpen / send / close", () => {
       () => {},
       () => {},
       () => {},
-      () => {},
       (payload) => capped.push(payload),
     );
     await flush();
@@ -738,7 +761,6 @@ describe("serialDebugOpen / send / close", () => {
     const t = new WsTransport();
     const p = t.serialDebugOpen(
       { port: "x" } as never,
-      () => {},
       () => {},
       () => {},
       () => {},
@@ -778,7 +800,6 @@ describe("serialDebugOpen / send / close", () => {
       vi.fn(),
       disconnected,
       vi.fn(),
-      vi.fn(),
     );
     const ws = latest();
     ws.open();
@@ -805,7 +826,6 @@ describe("serialDebugOpen / send / close", () => {
       vi.fn(),
       vi.fn(),
       vi.fn(),
-      vi.fn(),
     );
     const ws = latest();
     ws.open();
@@ -821,7 +841,6 @@ describe("serialDebugOpen / send / close", () => {
       { port: "x" } as never,
       (c) => chunks.push(c),
       (items) => batches.push(...items),
-      () => {},
       () => {},
       () => {},
     );
@@ -857,7 +876,6 @@ describe("serialDebugOpen / send / close", () => {
       const t = new WsTransport();
       const opening = t.serialDebugOpen(
         { port: "x" } as never,
-        () => {},
         () => {},
         () => {},
         () => {},
@@ -1195,7 +1213,6 @@ describe("serial-debug request edge cases", () => {
       () => {},
       () => {},
       () => {},
-      () => {},
       (p) => dropped.push(p),
     );
     await flush();
@@ -1217,7 +1234,6 @@ describe("serial-debug request edge cases", () => {
     const capped: unknown[] = [];
     const opening = t.serialDebugOpen(
       debugConfig,
-      () => {},
       () => {},
       () => {},
       () => {},
@@ -1245,7 +1261,6 @@ describe("serial-debug request edge cases", () => {
       t.serialDebugOpen(
         debugConfig,
         (c) => sink.push(c),
-        () => {},
         () => {},
         () => {},
         () => {},

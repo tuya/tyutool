@@ -658,6 +658,8 @@
       "failed": "Could not search the session: {msg}"
     },
     "log": {
+      "sessionReplaced": "The server reconnected with a new archive. History and exports start here.",
+      "filterRestoreFailed": "Could not restore filter “{keyword}”. {error}",
       "archiveCapped": "[tyutool] The session archive reached its {mib} MiB limit. Lines from here on are shown live but not archived, so history, filters and export stop at this point.",
       "chunksDropped": "[tyutool] {bytes} bytes of device output were lost here: tyutool could not keep up with the port. The lines before and after this notice are not continuous. Lower the baud rate or reduce device-side logging.",
       "waitingData": "Waiting for data…",
@@ -670,7 +672,7 @@
       "disconnected": "Port lost",
       "disconnectedWith": "Port lost: {reason}",
       "saveLog": "Save log",
-      "exportCancelled": "Export stopped because the log session changed. Data already written to the file remains there.",
+      "exportCancelled": "Export stopped because the log session changed.",
       "loadingOlderMatches": "Loading…",
       "scrollForOlderMatches": "Scroll up for older matches",
       "backToLive": "Back to live",

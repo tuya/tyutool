@@ -21,7 +21,7 @@ import {
   faFloppyDisk,
 } from "@fortawesome/free-solid-svg-icons";
 import { useSerialDebugStore } from "@/stores/serial-debug";
-import { serialDebugTransport } from "@/features/serial-debug/transport";
+import { useSerialDebugExport } from "../useSerialDebugExport";
 import { isTauriRuntime } from "@/runtime";
 import type { AnsiStyle } from "@/features/serial-debug/ansi-parse";
 import {
@@ -29,12 +29,9 @@ import {
   type RenderedLogLine,
 } from "@/features/serial-debug/log-line-renderer";
 import { SerialDebugHexViewRenderer } from "@/features/serial-debug/hex-view-renderer";
-import { makeStamp, formatTs } from "@/features/serial-debug/utils";
-import { formatExportLine } from "@/features/serial-debug/archive-line-text";
-import { EXPORT_PAGE_SIZE } from "@/features/serial-debug/constants";
+import { formatTs } from "@/features/serial-debug/utils";
 import type {
   DebugLogLine,
-  SerialDebugLine,
   HexBytesPerRow,
 } from "@/features/serial-debug/types";
 import SerialDebugChipBar from "./SerialDebugChipBar.vue";
@@ -56,19 +53,17 @@ const emit = defineEmits<{
 }>();
 
 const s = useSerialDebugStore();
-const transport = serialDebugTransport();
 const { t } = useI18n();
 const lineRenderer = new SerialDebugLogLineRenderer();
 const hexViewRenderer = new SerialDebugHexViewRenderer();
-const exportNotice = ref("");
-const exporting = ref(false);
-const exportFailed = ref(false);
-
-const activeChip = computed(() =>
-  s.activeChipId
-    ? (s.watchChips.find((c) => c.id === s.activeChipId) ?? null)
-    : null,
-);
+const {
+  exportNotice,
+  exporting,
+  exportFailed,
+  activeChip,
+  canSaveLog,
+  saveLog,
+} = useSerialDebugExport(() => props.exportTitle);
 
 // A getter, not a computed: the store's live line buffer is a shallowRef whose
 // array identity stays the same across appends, and a computed that returns an
@@ -851,14 +846,6 @@ const currentMatchLineId = computed<number | null>(() => {
   return list[searchIndex.value % list.length];
 });
 
-const canSaveLog = computed(() => {
-  if (!activeChip.value) {
-    return linesAvailableForSession();
-  }
-  const stats = s.filterStatsById[activeChip.value.id];
-  return stats?.status === "complete" && stats.totalMatches > 0;
-});
-
 watch(searchText, () => {
   searchIndex.value = 0;
   void scrollToMatch();
@@ -944,189 +931,6 @@ function onSearchKeydown(ev: KeyboardEvent): void {
   } else if (ev.key === "Enter") {
     ev.preventDefault();
     void navigateSearch(ev.shiftKey ? -1 : 1);
-  }
-}
-
-async function writeFile(
-  defaultName: string,
-  chunks: BlobPart[],
-  _ext: string,
-  mimeType: string,
-): Promise<void> {
-  const blob = new Blob(chunks, { type: `${mimeType};charset=utf-8` });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = defaultName;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
-function linesAvailableForSession(): boolean {
-  return s.lines.length > 0 || s.activeDisplayLines().length > 0;
-}
-
-function isExportCurrent(revision: number): boolean {
-  return s.archiveSessionRevision === revision;
-}
-
-function showExportCancelled(): void {
-  exportFailed.value = true;
-  exportNotice.value = t("serialDebug.log.exportCancelled");
-}
-
-async function streamExportChunks(
-  sourceFilterId: string | null,
-  revision: number,
-  onChunk: (
-    chunk: string | Uint8Array<ArrayBuffer>,
-    first: boolean,
-  ) => Promise<void>,
-  binary: boolean,
-): Promise<boolean> {
-  let start = 0;
-  let total: number | undefined;
-  let pending: SerialDebugLine[] = [];
-  let wrote = false;
-  async function write(items: SerialDebugLine[]) {
-    if (!items.length) return;
-    if (binary) {
-      const rx = items.filter((line) => line.direction === "rx");
-      if (rx.some((line) => !line.rawBytes))
-        throw new Error(t("serialDebug.tools.noRaw"));
-      const bytes = Uint8Array.from(rx.flatMap((line) => line.rawBytes ?? []));
-      if (!bytes.length) return;
-      await onChunk(bytes, !wrote);
-    } else {
-      await onChunk(
-        (wrote ? "\n" : "") + items.map(formatExportLine).join("\n"),
-        !wrote,
-      );
-    }
-    wrote = true;
-  }
-  do {
-    if (!isExportCurrent(revision)) return false;
-    const limit = Math.min(
-      EXPORT_PAGE_SIZE,
-      total === undefined ? EXPORT_PAGE_SIZE : total - start,
-    );
-    const page =
-      sourceFilterId !== null
-        ? await transport.readFilterMatches(sourceFilterId, start, limit)
-        : await transport.readSessionPage(start, limit);
-    if (!isExportCurrent(revision)) return false;
-    if (total === undefined) {
-      total = "totalMatches" in page ? page.totalMatches : page.totalLines;
-      if ("pending" in page) pending = page.pending ?? [];
-    }
-    const items = page.items.slice(0, total - start);
-    if (!items.length && start < total)
-      throw new Error(t("serialDebug.tools.failed"));
-    await write(items);
-    if (!isExportCurrent(revision)) return false;
-    start += items.length;
-  } while (start < total);
-  await write(pending);
-  if (!wrote)
-    throw new Error(
-      t(binary ? "serialDebug.tools.noRaw" : "serialDebug.tools.failed"),
-    );
-  return isExportCurrent(revision);
-}
-
-async function saveLog(binary = false): Promise<void> {
-  if (exporting.value) return;
-  exporting.value = true;
-  exportFailed.value = false;
-  // Capture the export source before opening an async save dialog. Reactive tab
-  // changes while the dialog or a page read is pending must not redirect it.
-  const sourceFilterId = activeChip.value?.id ?? null;
-  const revision = s.archiveSessionRevision;
-  exportNotice.value = "";
-  const ext = binary ? "bin" : "txt";
-  const defaultName = `${props.exportTitle}-${makeStamp()}.${ext}`;
-  try {
-    if (isTauriRuntime()) {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      if (!isExportCurrent(revision)) {
-        showExportCancelled();
-        return;
-      }
-      const { invoke } = await import("@tauri-apps/api/core");
-      if (!isExportCurrent(revision)) {
-        showExportCancelled();
-        return;
-      }
-      const path = await save({
-        defaultPath: defaultName,
-        filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
-      });
-      if (!isExportCurrent(revision)) {
-        showExportCancelled();
-        return;
-      }
-      if (!path) return;
-      // Authorize this dialog-chosen save path for the chunked writes below.
-      await invoke("register_dialog_path", { path });
-      if (!isExportCurrent(revision)) {
-        showExportCancelled();
-        return;
-      }
-      const completed = await streamExportChunks(
-        sourceFilterId,
-        revision,
-        async (chunk, isFirstChunk) => {
-          if (!isExportCurrent(revision)) return;
-          if (typeof chunk !== "string") {
-            await invoke("write_serial_bytes", {
-              path,
-              bytes: Array.from(chunk),
-              append: !isFirstChunk,
-            });
-          } else if (isFirstChunk) {
-            await invoke("write_text_file", { path, content: chunk });
-          } else {
-            await invoke("append_text_file", { path, content: chunk });
-          }
-        },
-        binary,
-      );
-      if (!completed || !isExportCurrent(revision)) showExportCancelled();
-      else exportNotice.value = t("serialDebug.log.exportSuccess");
-      return;
-    }
-
-    const chunks: BlobPart[] = [];
-    const completed = await streamExportChunks(
-      sourceFilterId,
-      revision,
-      async (chunk) => {
-        chunks.push(chunk);
-      },
-      binary,
-    );
-    if (!completed || !isExportCurrent(revision)) {
-      showExportCancelled();
-      return;
-    }
-    await writeFile(
-      defaultName,
-      chunks,
-      ext,
-      binary ? "application/octet-stream" : "text/plain",
-    );
-    if (!isExportCurrent(revision)) showExportCancelled();
-    else exportNotice.value = t("serialDebug.log.exportSuccess");
-  } catch (error) {
-    exportFailed.value = true;
-    exportNotice.value = isExportCurrent(revision)
-      ? t("serialDebug.log.exportFailed", {
-          error: error instanceof Error ? error.message : String(error),
-        })
-      : t("serialDebug.log.exportCancelled");
-  } finally {
-    exporting.value = false;
   }
 }
 </script>

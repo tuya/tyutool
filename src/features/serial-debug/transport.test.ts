@@ -39,19 +39,23 @@ const wsState: {
 
 vi.mock("@/transport/ws-transport", () => ({
   wsTransport: {
+    onSerialDebugFilterUpdated: (cb: (payload: unknown) => void) => {
+      wsState.onFilterUpdated = cb;
+      return () => {
+        if (wsState.onFilterUpdated === cb) wsState.onFilterUpdated = null;
+      };
+    },
     serialDebugOpen: vi.fn(
       async (
         cfg: DebugConfig,
         onChunk: (c: DebugChunk) => void,
         onChunkBatch: (chunks: DebugChunk[]) => void,
         onDisconnect: (reason: string) => void,
-        onFilterUpdated: (payload: unknown) => void,
       ) => {
         wsState.cfg = cfg;
         wsState.onChunk = onChunk;
         wsState.onChunkBatch = onChunkBatch;
         wsState.onDisconnect = onDisconnect;
-        wsState.onFilterUpdated = onFilterUpdated;
       },
     ),
     serialDebugClose: vi.fn(async () => {
@@ -420,8 +424,8 @@ describe("WebTransport (web mode delegates to wsTransport)", () => {
     // The websocket mock captures these callbacks through serialDebugOpen.
     const openMock = vi.mocked(wsTransport.serialDebugOpen);
     const callbacks = openMock.mock.calls[openMock.mock.calls.length - 1];
-    callbacks?.[5]?.(capPayload);
-    callbacks?.[6]?.(dropPayload);
+    callbacks?.[4]?.(capPayload);
+    callbacks?.[5]?.(dropPayload);
     expect(capped).toHaveBeenCalledWith(capPayload);
     expect(dropped).toHaveBeenCalledWith(dropPayload);
   });

@@ -238,6 +238,53 @@ describe("useSerialDebugStore.appendChunk", () => {
   });
   afterEach(() => __setSerialDebugTransportForTest(null));
 
+  it("receives filter completion after closing the port", async () => {
+    const s = useSerialDebugStore();
+    s.port = "COM4";
+    await s.openPort();
+    await s.closePort();
+    await s.addChip("ERR", false);
+    const def = s.watchChips[0];
+    fake.emitFilterUpdated({
+      def,
+      stats: { ...s.filterStatsById[def.id], totalMatches: 3 },
+    });
+    expect(s.filterStatsById[def.id].totalMatches).toBe(3);
+    s.$dispose();
+  });
+
+  it("restores filter definitions and resets old archive data on socket replacement", async () => {
+    let replace!: () => Promise<void>;
+    fake.onSessionReplaced = (cb) => {
+      replace = cb;
+      return () => {};
+    };
+    const s = useSerialDebugStore();
+    await s.addChip("ERR", true);
+    const old = s.activeChipId!;
+    s.appendChunk({ direction: "rx", tsMs: 1, bytes: [65, 10] });
+    const revision = s.archiveSessionRevision;
+    // The socket can drop again before the first restoration finishes.
+    vi.spyOn(fake, "addFilter").mockRejectedValueOnce(
+      new Error("socket closed"),
+    );
+    await replace();
+    const interrupted = replace();
+    await replace();
+    await interrupted;
+    expect(s.archiveSessionRevision).toBeGreaterThan(revision);
+    expect(s.rxBytes).toBe(0);
+    expect(s.lines.some((l) => l.direction === "rx")).toBe(false);
+    expect(s.watchChips).toHaveLength(1);
+    expect(s.watchChips[0]).toMatchObject({ keyword: "ERR", useRegex: true });
+    expect(s.activeChipId).not.toBe(old);
+    expect(s.activeChipId).toBe(s.watchChips[0].id);
+    expect(s.filterStatsById[old]).toBeUndefined();
+    expect(fake.archiveLimitCalls[fake.archiveLimitCalls.length - 1]).toBe(
+      s.archiveLimitMib * 1024 * 1024,
+    );
+  });
+
   it("splits bytes by \\n into lines with direction and timestamp", async () => {
     const s = useSerialDebugStore();
     s.appendChunk({

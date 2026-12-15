@@ -661,6 +661,7 @@ pub fn run() {
             pending: StdMutex::new(None),
         })
         .manage(logs::DialogPathRegistry::new())
+        .manage(logs::SerialExport::default())
         .manage(serial_debug::AuxState::default())
         .setup(|app| {
             let version = app.package_info().version.to_string();
@@ -730,8 +731,9 @@ pub fn run() {
             serial_debug::serial_debug_filter_read_matches,
             serial_debug::serial_debug_session_read_page,
             serial_debug::serial_debug_set_archive_limit,
-            logs::write_text_file,
-            logs::write_serial_bytes,
+            logs::begin_serial_export,
+            logs::write_serial_export,
+            logs::finish_serial_export,
             logs::append_text_file,
             logs::register_dialog_path,
             logs::list_log_files,
