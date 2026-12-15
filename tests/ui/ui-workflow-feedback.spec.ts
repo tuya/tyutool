@@ -36,6 +36,7 @@ async function openWorkflow(
     sent: [] as number[][],
     outcome: "success" as "success" | "error" | "cancelled",
     errorMessage: "Port disconnected",
+    phases: [] as unknown[],
     holdScan: false,
     finishScan: () => {},
     ports: ["MOCK_PORT_1"],
@@ -72,6 +73,13 @@ async function openWorkflow(
         );
       } else if (request.type === "run_job") {
         state.jobs++;
+        for (const phase of state.phases)
+          socket.send(
+            JSON.stringify({
+              type: "progress",
+              payload: { kind: "phase", phase },
+            }),
+          );
         if (state.outcome === "success" && request.job?.mode === "read")
           socket.send(
             JSON.stringify({
@@ -660,3 +668,80 @@ for (const locale of ["en", "zh-CN"])
       await expect(card).toHaveCount(0);
     });
   }
+
+for (const [locale, theme, width, height] of [
+  ["zh-CN", "light", 1380, 880],
+  ["en", "dark", 1024, 680],
+] as const) {
+  test(`flash diagnosis follows the failed segment and clears on retry ${locale}`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height });
+    const state = await openWorkflow(page, "/flash", locale, theme, {
+      activeTab: "flash",
+      selectedBaudRate: 921600,
+    });
+    const zh = locale === "zh-CN";
+    for (let index = 0; index < 2; index++) {
+      if (index)
+        await page
+          .getByRole("button", { name: zh ? /添加烧录分段/ : /add segment/i })
+          .click();
+      const chooser = page.waitForEvent("filechooser");
+      await page
+        .locator(".segment-layout:visible .ops-browse-btn")
+        .nth(index)
+        .click();
+      await (
+        await chooser
+      ).setFiles({
+        name: index ? "application.bin" : "bootloader.bin",
+        mimeType: "application/octet-stream",
+        buffer: Buffer.alloc(index ? 1048576 : 262144, 0x55),
+      });
+      await expect(page.locator(".flash-map .region")).toHaveCount(index + 1);
+    }
+    state.outcome = "error";
+    state.errorMessage =
+      "Flash verification failed: device CRC 0x0F33, expected 0x1C44";
+    state.phases = [
+      { write_segment: { current: 2, total: 2 } },
+      "write",
+      "verify",
+    ];
+    const submit = page.getByRole("button", {
+      name: zh ? "开始烧录" : "Start flash",
+      exact: true,
+    });
+    await submit.click();
+    const panel = page.locator(".flash-diagnosis");
+    await expect(panel).toContainText(zh ? "第 2/2 段" : "Segment 2/2");
+    await expect(panel).toContainText(
+      zh ? "写入数据校验未通过" : "Flash verification failed",
+    );
+    await expect(panel.locator(".result-message")).toBeHidden();
+    await expect(panel.locator("h3 + p")).toBeInViewport({ ratio: 1 });
+    await page.mouse.move(0, 0);
+    await page.screenshot({
+      path: testInfo.outputPath("diagnosis-" + locale + ".png"),
+      animations: "disabled",
+    });
+    await panel.locator("summary").click();
+    await expect(panel.locator(".result-message")).toHaveText(
+      state.errorMessage,
+    );
+    state.phases = ["handshake"];
+    state.errorMessage = "T5AI did not answer the download-mode handshake";
+    await submit.click();
+    await expect(panel).toContainText(
+      zh ? "下载握手未完成" : "Download handshake failed",
+    );
+    await expect(panel).not.toContainText("2/2");
+    await expect(panel.locator(".result-message")).toBeHidden();
+    state.outcome = "success";
+    await submit.click();
+    await expect(page.locator(".aside-alert-success")).toBeVisible();
+    await expect(panel).toHaveCount(0);
+    expect(state.jobs).toBe(3);
+  });
+}

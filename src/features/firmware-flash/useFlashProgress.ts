@@ -7,6 +7,7 @@ import type {
   FlashPhase,
   OpKind,
   FlashOperationSnapshot,
+  FlashFailure,
   FlashOperationResult,
 } from "@/features/firmware-flash/types";
 import type { FlashProgressPayload } from "@/features/firmware-flash/flash-ipc-types";
@@ -70,7 +71,14 @@ export function useFlashProgress(deps: FlashProgressDeps) {
   const operationResult = ref<FlashOperationResult | null>(null);
   let operationSnapshot: FlashOperationSnapshot | null = null;
 
+  // The progress bar tracks only four phases. Diagnostics also need connection,
+  // baud changes and the segment that was active before Done reset the bar.
+  let lastPhase: string | undefined;
+  let segment: FlashFailure["segment"];
+
   function beginOperation(snapshot: FlashOperationSnapshot): void {
+    lastPhase = undefined;
+    segment = undefined;
     operationSnapshot = { ...snapshot };
     operationResult.value = null;
   }
@@ -83,6 +91,8 @@ export function useFlashProgress(deps: FlashProgressDeps) {
   function recordOperationResult(
     status: FlashOperationResult["status"],
     elapsedSecs: number | null,
+    raw = flashMessage.value,
+    phase = lastPhase,
   ): void {
     if (!operationSnapshot) return;
     operationResult.value = {
@@ -90,6 +100,9 @@ export function useFlashProgress(deps: FlashProgressDeps) {
       status,
       elapsedSecs,
       message: flashMessage.value,
+      ...(status === "error" && operationSnapshot.op === "flash"
+        ? { failure: { raw, phase, segment } }
+        : {}),
     };
     operationSnapshot = null;
   }
@@ -137,6 +150,16 @@ export function useFlashProgress(deps: FlashProgressDeps) {
 
     if (p.kind === "phase") {
       const key = phaseKey(p.phase);
+      lastPhase = key;
+      if (
+        typeof p.phase === "object" &&
+        p.phase &&
+        "write_segment" in p.phase
+      ) {
+        segment = { ...p.phase.write_segment };
+      } else if (!["write", "erase", "verify"].includes(key)) {
+        segment = undefined;
+      }
       if (key in PHASE_STYLES) {
         currentBackendPhase.value = key;
         phaseProgress.value = 0;
@@ -305,6 +328,7 @@ export function useFlashProgress(deps: FlashProgressDeps) {
             ? "cancelled"
             : "error",
         outcome.elapsed_secs ?? null,
+        "err" in result ? result.err.message : undefined,
       );
       deps.logOperationDuration();
       deps.onOperationSettled();

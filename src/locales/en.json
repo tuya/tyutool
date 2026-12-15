@@ -566,6 +566,75 @@
     "segmentSummary": "File: {size} · Range: {range} bytes",
     "sizeUnknown": "not measured",
     "byteCount": "{count} bytes",
+    "diagnosis": {
+      "capacity": {
+        "title": "Image exceeds the available space",
+        "advice": "Compare the original error with the device capacity, partition size and segment addresses. Choose an image that fits."
+      },
+      "usb": {
+        "title": "USB download device not found",
+        "advice": "Check the USB data cable and enter download mode. In a virtual machine, confirm that the USB device is attached to the guest."
+      },
+      "stage": "Last stage · {phase}",
+      "segment": "Segment {current}/{total}",
+      "original": "Original error",
+      "port": {
+        "title": "Port unavailable",
+        "advice": "Reconnect the device and refresh the port list. Select the flashing port and close other apps using it."
+      },
+      "access": {
+        "title": "Serial access denied",
+        "advice": "Disconnect the serial debugger and close other serial tools. If access is still denied, check your account’s port permissions."
+      },
+      "firmware": {
+        "title": "Firmware unavailable",
+        "advice": "Check that the file exists and is nonempty. Select it again and confirm the segment addresses."
+      },
+      "chip": {
+        "title": "Chip mismatch",
+        "advice": "Check the chip on the board and the firmware target, then select the matching chip."
+      },
+      "config": {
+        "title": "Invalid flash settings",
+        "advice": "Check the original error for the affected field. Verify the chip, firmware and segment addresses."
+      },
+      "loader": {
+        "title": "RAM loader unavailable",
+        "advice": "Check your connection and download source. For offline use, check the local loader model and version."
+      },
+      "ram": {
+        "title": "RAM loader interrupted",
+        "advice": "Check the chip model, power and cable, then put the device back into download mode."
+      },
+      "baud": {
+        "title": "No reply after baud change",
+        "advice": "Retry at a lower baud rate. If the device still does not reply, try a shorter data cable."
+      },
+      "handshake": {
+        "title": "Download handshake failed",
+        "advice": "Check the flashing port and chip model. Follow the board instructions to enter download mode, then retry."
+      },
+      "erase": {
+        "title": "Erase verification failed",
+        "advice": "Check the erase range, write protection and power supply. Avoid a full erase to preserve device data."
+      },
+      "verify": {
+        "title": "Flash verification failed",
+        "advice": "Verify the image and write address. Check power and cabling. For serial connections, retry at a lower baud rate."
+      },
+      "transfer": {
+        "title": "Data integrity error",
+        "advice": "Check cables, connectors and power. For serial connections, retry at a lower baud rate."
+      },
+      "timeout": {
+        "title": "Response timed out",
+        "advice": "Check for a disconnect or unexpected reset and verify power. For serial connections, retry at a lower baud rate."
+      },
+      "unknown": {
+        "title": "Cause unclear",
+        "advice": "Check the last successful step in the output log and review any original error details."
+      }
+    },
     "result": {
       "success": "Operation complete",
       "error": "Operation failed",

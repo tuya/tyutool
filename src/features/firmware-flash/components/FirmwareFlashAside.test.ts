@@ -136,6 +136,34 @@ describe("flash result and log feedback", () => {
     expect(host.querySelector(".flash-result")).toBeNull();
   });
 
+  it("copies the original failure and shows unfamiliar errors without guessing", async () => {
+    const write = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockResolvedValue(undefined);
+    store.flashPhase = "error";
+    const raw = "T5AI stopped responding after the switch to 921600 baud";
+    store.operationResult = {
+      ...result,
+      op: "flash",
+      outputPath: null,
+      status: "error",
+      message: "Localized message",
+      failure: { raw },
+    };
+    await nextTick();
+    button("Copy error").click();
+    await flush();
+    expect(write).toHaveBeenCalledWith(raw);
+    store.operationResult.failure = { raw: "vendor status 0x42" };
+    await nextTick();
+    expect(
+      host.querySelector(".flash-diagnosis details")?.hasAttribute("open"),
+    ).toBe(true);
+    expect(host.querySelector(".result-message")?.textContent).toContain(
+      "vendor status 0x42",
+    );
+  });
+
   it("shows nearby log copy feedback while the log is scroll locked", async () => {
     store.lockAutoScroll = true;
     const write = vi
