@@ -178,7 +178,7 @@ describe("flash store", () => {
     __setSerialDebugTransportForTest(null);
   });
 
-  // validateOperation requires uuid length 20 and authkey length 32.
+  // validateOperation requires uuid length 16 or 20 and authkey length 32.
   const VALID_UUID = "u".repeat(20);
   const VALID_KEY = "k".repeat(32);
   const OTHER_UUID = "z".repeat(20);
@@ -511,9 +511,11 @@ describe("flash store", () => {
       expect(store.canAuthorize).toBe(false);
       expect(store.operationDisabledReasons.authorize).toBeTruthy();
       expect(store.canReadAuth).toBe(true);
-      store.authorizeUuid = "u".repeat(20);
-      expect(store.canAuthorize).toBe(true);
-      expect(store.operationDisabledReasons.authorize).toBe("");
+      for (const length of [16, 20]) {
+        store.authorizeUuid = "u".repeat(length);
+        expect(store.canAuthorize).toBe(true);
+        expect(store.operationDisabledReasons.authorize).toBe("");
+      }
       store.authorizeUuid = "";
       store.authorizeAuthKey = "";
       expect(store.canAuthorize).toBe(false);

@@ -62,21 +62,21 @@ describe("validateOperation", () => {
     ).not.toBeNull();
   });
 
-  it("rejects authorize with wrong uuid length", () => {
+  it.each([15, 17, 18, 19, 21])("rejects a %i-character UUID", (length) => {
     expect(
       validateOperation("authorize", {
         ...base,
-        authorizeUuid: "short",
+        authorizeUuid: "x".repeat(length),
         authorizeAuthKey: "y".repeat(32),
       }),
     ).not.toBeNull();
   });
 
-  it("accepts authorize with correct lengths", () => {
+  it.each([16, 20])("accepts a trimmed %i-character UUID", (length) => {
     expect(
       validateOperation("authorize", {
         ...base,
-        authorizeUuid: "x".repeat(20),
+        authorizeUuid: `  ${"x".repeat(length)}  `,
         authorizeAuthKey: "y".repeat(32),
       }),
     ).toBeNull();

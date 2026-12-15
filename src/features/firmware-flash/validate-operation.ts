@@ -51,9 +51,11 @@ export function authorizeCredentialErrors(
   uuid: string,
   authKey: string,
 ): { uuid: string; authKey: string } {
+  // Match Rust's chars().count() after trimming the submitted UUID.
+  const uuidLength = Array.from(uuid.trim()).length;
   return {
     uuid:
-      uuid.trim() && uuid.trim().length !== 20
+      uuidLength !== 0 && uuidLength !== 16 && uuidLength !== 20
         ? t("flash.err.authUuidLen")
         : "",
     authKey:
