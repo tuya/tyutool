@@ -109,6 +109,8 @@
         The most common pattern is "bootloader + app": the first segment writes the bootloader (lower address), the second writes the main app. Doing it in one pass avoids splitting it into two operations and accidentally overwriting the wrong region when you forget to switch addresses in between.
       </div>
 
+      <p>If flashing fails, the result card suggests checks based on the error and the last reported stage. The segment number appears when available. Expand <strong>Original error</strong> for the device or backend message. Review the settings before starting another flash.</p>
+
       <h2 id="erase">5. Erase tab</h2>
       <p>The Erase tab clears flash regions. Two ways to erase:</p>
       <ul>

@@ -875,6 +875,8 @@ export const useFlashStore = defineStore("flash", () => {
         recordOperationResult(
           "error",
           (Date.now() - operationStartTime) / 1000,
+          flashMessage.value,
+          "port",
         );
         runningOp.value = null;
         return;
