@@ -1,4 +1,5 @@
 import { i18n } from "@/i18n";
+import { wslDistribution } from "./wsl-path";
 import { chipManifest } from "./chip-manifests";
 import { formatBigIntAddrHex, parseHexAddr } from "./hex";
 import type { FlashSegment, FirmwareInspection } from "./types";
@@ -26,7 +27,24 @@ export async function inspectFirmware(
 ): Promise<FirmwareInspection> {
   if (!file) {
     const { invoke } = await import("@tauri-apps/api/core");
-    return invoke<FirmwareInspection>("inspect_firmware", { path });
+    const check = invoke<FirmwareInspection>("inspect_firmware", { path });
+    if (!wslDistribution(path)) return check;
+    // Bound UI wait time. A blocked filesystem operation may complete later,
+    // but cannot overwrite the result of a subsequent check.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        check,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(Error("WSL file check timed out")),
+            15000,
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
   const buf = await file.arrayBuffer();
   const h = new Uint8Array(buf);
@@ -95,6 +113,9 @@ export function planFlash(chip: string, segments: FlashSegment[]) {
     if (size === undefined || !seg.inspection) {
       unreadable.push(n);
       continue;
+    }
+    if (seg.expectedSha256 && seg.inspection.sha256 !== seg.expectedSha256) {
+      errors.push(t("flash.plan.changed", { n }));
     }
     if (!size) {
       errors.push(t("flash.plan.empty", { n }));

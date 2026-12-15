@@ -1,3 +1,9 @@
+import {
+  SD_WORKSPACE_VERSION,
+  loadSerialDebugWorkspace,
+  saveSerialDebugWorkspace,
+  type SerialDebugWorkspaceSerialized,
+} from "./serial-debug-workspace";
 import { defineStore } from "pinia";
 import {
   onScopeDispose,
@@ -1666,10 +1672,10 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     };
   }
 
-  async function loadWorkspace(): Promise<void> {
-    const { loadSerialDebugWorkspace } =
-      await import("./serial-debug-workspace");
-    const data = await loadSerialDebugWorkspace();
+  async function loadWorkspace(
+    snapshot?: SerialDebugWorkspaceSerialized,
+  ): Promise<void> {
+    const data = snapshot ?? (await loadSerialDebugWorkspace());
     if (!data) return;
     port.value = data.port;
     if (data.baudRate === null) {
@@ -1718,67 +1724,40 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     await applyArchiveLimit();
   }
 
-  function startWorkspacePersistence(): void {
+  function buildWorkspaceSnapshot(): SerialDebugWorkspaceSerialized {
+    return {
+      v: SD_WORKSPACE_VERSION,
+      port: port.value,
+      baudRate: baudRateUserOverride.value,
+      customBaudRate: customBaudRate.value,
+      dataBits: dataBits.value,
+      parity: parity.value,
+      stopBits: stopBits.value,
+      autoRelease: autoRelease.value,
+      hexView: hexView.value,
+      hexBytesPerRow: hexBytesPerRow.value,
+      ansiEnabled: ansiEnabled.value,
+      logFontSize: logFontSize.value,
+      logWindowLines: logWindowLines.value,
+      archiveLimitMib: archiveLimitMib.value,
+      autoSave: autoSave.value,
+      autoSaveDir: autoSaveDir.value,
+      autoSaveTimestamp: autoSaveTimestamp.value,
+      showTimestamp: showTimestamp.value,
+      showDirBadge: showDirBadge.value,
+      sendMode: sendMode.value,
+      sendAppendCrlf: sendAppendCrlf.value,
+      singleEnding: singleEnding.value,
+      sendHistory: sendHistory.value,
+    };
+  }
+  function startWorkspacePersistence(save = saveSerialDebugWorkspace): void {
     if (persistStarted) return;
     persistStarted = true;
-    void import("./serial-debug-workspace").then(
-      ({ saveSerialDebugWorkspace, SD_WORKSPACE_VERSION }) => {
-        const save = debounce(() => {
-          void saveSerialDebugWorkspace({
-            v: SD_WORKSPACE_VERSION,
-            port: port.value,
-            baudRate: baudRateUserOverride.value,
-            customBaudRate: customBaudRate.value,
-            dataBits: dataBits.value,
-            parity: parity.value,
-            stopBits: stopBits.value,
-            autoRelease: autoRelease.value,
-            hexView: hexView.value,
-            hexBytesPerRow: hexBytesPerRow.value,
-            ansiEnabled: ansiEnabled.value,
-            logFontSize: logFontSize.value,
-            logWindowLines: logWindowLines.value,
-            archiveLimitMib: archiveLimitMib.value,
-            autoSave: autoSave.value,
-            autoSaveDir: autoSaveDir.value,
-            autoSaveTimestamp: autoSaveTimestamp.value,
-            showTimestamp: showTimestamp.value,
-            showDirBadge: showDirBadge.value,
-            sendMode: sendMode.value,
-            sendAppendCrlf: sendAppendCrlf.value,
-            singleEnding: singleEnding.value,
-            sendHistory: sendHistory.value,
-          });
-        }, 450);
-        watch(
-          () => [
-            port.value,
-            baudRate.value,
-            customBaudRate.value,
-            dataBits.value,
-            parity.value,
-            stopBits.value,
-            autoRelease.value,
-            hexView.value,
-            hexBytesPerRow.value,
-            ansiEnabled.value,
-            logFontSize.value,
-            logWindowLines.value,
-            archiveLimitMib.value,
-            sendMode.value,
-            sendAppendCrlf.value,
-            singleEnding.value,
-            autoSave.value,
-            autoSaveDir.value,
-            autoSaveTimestamp.value,
-            showTimestamp.value,
-            showDirBadge.value,
-            [...sendHistory.value],
-          ],
-          save,
-          { deep: true },
-        );
-      },
+    watch(
+      buildWorkspaceSnapshot,
+      debounce(() => void save(buildWorkspaceSnapshot()), 450),
+      { deep: true },
     );
   }
 
@@ -1917,6 +1896,7 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     exitHistoryMode,
     increaseFontSize,
     decreaseFontSize,
+    buildWorkspaceSnapshot,
     loadWorkspace,
     startWorkspacePersistence,
     pickAutoSaveDir,

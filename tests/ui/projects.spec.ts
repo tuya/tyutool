@@ -1,0 +1,296 @@
+import { expect, test } from "playwright/test";
+import { openUi } from "./helpers/serial-log";
+test("project switch restores independent flash and serial settings across reload", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1320, height: 820 });
+  await openUi(page, "/flash", "zh-CN", ["COM7", "COM8"]);
+  const trigger = page.locator(".project-switch");
+  const dialog = page.locator("dialog.projects");
+  const button = (name: string) =>
+    dialog.getByRole("button", { name, exact: true });
+  await expect(trigger).toBeEnabled();
+  await page.evaluate(async () => {
+    const flash = "/src/stores/flash.ts",
+      sd = "/src/stores/serial-debug.ts";
+    const f = (await import(flash)).useFlashStore();
+    const s = (await import(sd)).useSerialDebugStore();
+    f.selectedSerialPort = "COM7";
+    f.selectedBaudRate = 921600;
+    s.port = "COM8";
+    s.baudRate = 115200;
+    f.authorizeUuid = "private-uuid";
+    f.authorizeAuthKey = "private-key";
+    f.rememberAuth = true;
+  });
+  for (const [i, name, kib] of [
+    [0, "bootloader.bin", 256],
+    [1, "application.bin", 3072],
+    [2, "resources.bin", 2048],
+  ] as const) {
+    if (i) await page.getByRole("button", { name: /添加烧录分段/ }).click();
+    const chooser = page.waitForEvent("filechooser");
+    await page
+      .locator(".segment-layout:visible .ops-browse-btn")
+      .nth(i)
+      .click();
+    await (
+      await chooser
+    ).setFiles({
+      name,
+      mimeType: "application/octet-stream",
+      buffer: Buffer.alloc(kib * 1024, 23),
+    });
+    await expect(page.locator(".flash-map .region")).toHaveCount(i + 1);
+  }
+  async function create(name: string) {
+    await trigger.click();
+    await dialog.getByRole("button", { name: /另存为项目/ }).click();
+    await dialog.locator("#project-name").fill(name);
+    await button("保存并使用").click();
+    await expect(trigger).toContainText(name);
+    await expect(dialog).toBeHidden();
+  }
+  await create("AI 语音助手");
+  await expect(page.locator(".flash-map")).toContainText("检查通过");
+  await page.evaluate(async () => {
+    const flash = "/src/stores/flash.ts",
+      sd = "/src/stores/serial-debug.ts";
+    const f = (await import(flash)).useFlashStore();
+    const s = (await import(sd)).useSerialDebugStore();
+    f.selectedBaudRate = 460800;
+    s.baudRate = 230400;
+  });
+  await trigger.click();
+  await dialog
+    .getByRole("button", { name: /自由模式/ })
+    .first()
+    .click();
+  await button("切回自由模式").click();
+  await expect(trigger).toContainText("自由模式");
+  await expect(page.locator(".flash-map")).toContainText("检查通过");
+  await page.evaluate(async () => {
+    const url = "/src/stores/flash.ts";
+    const f = (await import(url)).useFlashStore();
+    f.selectedChipId = "t1";
+    f.flashSegments = [
+      {
+        id: "t1",
+        startAddr: "0x00000000",
+        endAddr: "0x00000000",
+        firmwarePath: "",
+        firmwareFile: null,
+      },
+    ];
+  });
+  await create("智能温控器");
+  await trigger.click();
+  await dialog.getByRole("button", { name: /AI 语音助手/ }).click();
+  await expect(dialog).toContainText("460800");
+  await expect(dialog).toContainText("230400");
+  await page.mouse.move(0, 0);
+  await page.screenshot({
+    path: info.outputPath("projects.png"),
+    animations: "disabled",
+  });
+  await button("切换项目").click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator(".flash-map .region")).toHaveCount(3);
+  await page.reload();
+  await expect(trigger).toContainText("AI 语音助手");
+  const raw = await page.evaluate(() =>
+    localStorage.getItem("tyutool-projects-v1"),
+  );
+  expect(raw).not.toContain("private-");
+  await expect(page.locator(".flash-map")).toContainText("重新选择");
+  await trigger.click();
+  await expect(dialog).toContainText("230400");
+  await button("删除项目").click();
+  await button("删除项目").click();
+  await expect(trigger).toContainText("自由模式");
+  await expect(dialog.locator(".list")).not.toContainText("AI 语音助手");
+});
+
+test("project JSON, editing, search and keyboard dismissal on the serial page", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 680 });
+  await openUi(page, "/serial-debug", "en", ["COM7"]);
+  const trigger = page.locator(".project-switch");
+  const dialog = page.locator("dialog.projects");
+  const button = (name: string) =>
+    dialog.getByRole("button", { name, exact: true });
+  await trigger.click();
+  await dialog.getByRole("button", { name: /Save as project/ }).click();
+  await page.locator("#project-name").fill("Sensor");
+  await button("Save and switch").click();
+  await expect(trigger).toHaveText("Sensor");
+  await trigger.click();
+  await button("Edit project").click();
+  await page.locator("#project-name").fill("Sensor v2");
+  await button("Save").click();
+  await expect(trigger).toHaveText("Sensor v2");
+  const downloading = page.waitForEvent("download");
+  await button("Export JSON").click();
+  const file = await downloading;
+  await dialog.locator('input[type="file"]').setInputFiles(await file.path());
+  await button("Save").click();
+  await expect(dialog.getByRole("alert")).toContainText("unique");
+  await page.locator("#project-name").fill("Bench");
+  await button("Save").click();
+  await dialog.getByRole("searchbox").fill("bench");
+  await expect(dialog.locator(".list")).not.toContainText("Sensor v2");
+  await button("Switch project").click();
+  await expect(trigger).toHaveText("Bench");
+  await trigger.click();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+});
+
+test("Windows desktop preserves WSL paths across projects and verifies the restored image before flashing", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1320, height: 820 });
+  await openUi(page, "/serial-debug", "zh-CN", ["COM7"]);
+  await expect(page.locator(".project-switch")).toBeEnabled();
+  const expected =
+    "\\\\wsl.localhost\\Ubuntu-24.04\\home\\dev\\语音 助手\\QIO.bin";
+  await page.evaluate(
+    ({ expected }) => {
+      Object.defineProperty(navigator, "platform", { value: "Win32" });
+      const state = {
+        online: true,
+        folders: [] as string[],
+        hash: "a".repeat(64),
+        path: "",
+        inspected: "",
+        store: "",
+      };
+      Object.assign(window, {
+        testWsl: state,
+        __TAURI_INTERNALS__: {
+          transformCallback: () => 1,
+          invoke: async (
+            command: string,
+            args: {
+              options?: { defaultPath: string };
+              path?: string;
+              value?: string;
+              key?: string;
+              job?: { segments: { firmwarePath: string }[] };
+            },
+          ) => {
+            if (command === "plugin:path|resolve_directory")
+              return "C:\\Users\\dev";
+            if (command === "plugin:path|dirname")
+              return args.path!.slice(0, args.path!.lastIndexOf("\\"));
+            if (command === "plugin:dialog|open") {
+              state.folders.push(args.options!.defaultPath);
+              return state.folders.length === 2 ? null : expected;
+            }
+            if (command === "plugin:store|load") return 1;
+            if (
+              command === "plugin:store|set" &&
+              args.key === "tyutool-projects-v1"
+            )
+              state.store = args.value!;
+            if (command === "inspect_firmware") {
+              state.inspected = args.path!;
+              if (!state.online || args.path !== expected)
+                throw Error("unavailable");
+              return { size: 3145728, sha256: state.hash, espId: null };
+            }
+            if (command === "check_port_available_cmd")
+              return { available: true };
+            if (command === "flash_run")
+              state.path = args.job!.segments[0].firmwarePath;
+            return null;
+          },
+        },
+      });
+    },
+    { expected },
+  );
+  await page.locator('a[href="/flash"]').click();
+  const table = page.locator(".segment-layout:visible");
+  const browse = table.locator(".ops-browse-btn");
+  await expect(page.getByRole("button", { name: /WSL/ })).toHaveCount(0);
+  await browse.first().click();
+  await expect(table.locator(".segment-path-input").first()).toHaveValue(
+    expected,
+  );
+  await expect(page.locator(".flash-map")).toContainText("检查通过");
+  await page.screenshot({
+    path: info.outputPath("browse-wsl.png"),
+    animations: "disabled",
+  });
+  await page.getByRole("button", { name: /添加烧录分段/ }).click();
+  await page.setViewportSize({ width: 390, height: 760 });
+  await browse.nth(1).click();
+  const folders = () =>
+    page.evaluate(
+      () =>
+        (window as unknown as { testWsl: { folders: string[] } }).testWsl
+          .folders,
+    );
+  await expect
+    .poll(folders)
+    .toEqual(["C:\\Users\\dev", expected.slice(0, expected.lastIndexOf("\\"))]);
+  await expect(table.locator(".segment-path-input").nth(1)).toHaveValue("");
+  await page.setViewportSize({ width: 1320, height: 820 });
+  await table.locator("[data-remove-segment]").click();
+  await expect(page.locator(".flash-map")).toContainText("检查通过");
+  await page.locator(".project-switch").click();
+  await page.getByRole("button", { name: /另存为项目/ }).click();
+  await page.locator("#project-name").fill("WSL Demo");
+  await page.getByRole("button", { name: "保存并使用" }).click();
+  await expect(page.locator(".project-switch")).toContainText("WSL Demo");
+  const readState = () =>
+    page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            testWsl: { path: string; store: string; inspected: string };
+          }
+        ).testWsl,
+    );
+  expect(
+    JSON.parse((await readState()).store).projects[0].flash.flashSegments[0]
+      .firmwarePath,
+  ).toBe(expected);
+  const online = (value: boolean) =>
+    page.evaluate((value) => {
+      (window as unknown as { testWsl: { online: boolean } }).testWsl.online =
+        value;
+    }, value);
+  await online(false);
+  await page.locator(".project-switch").click();
+  await page.locator("dialog .list button").first().click();
+  await page.getByRole("button", { name: "切回自由模式" }).click();
+  const start = page.getByRole("button", { name: "开始烧录", exact: true });
+  await expect(page.getByRole("button", { name: "重新检查" })).toBeVisible();
+  await expect(start).toBeDisabled();
+  await online(true);
+  await page.getByRole("button", { name: "重新检查" }).click();
+  await expect(start).toBeEnabled();
+  await page.locator(".project-switch").click();
+  await page.locator("dialog .list button").last().click();
+  await expect(page.locator("dialog .segment")).toContainText("Ubuntu-24.04");
+  await page.screenshot({
+    path: info.outputPath("wsl-project.png"),
+    animations: "disabled",
+  });
+  await page.evaluate(() => {
+    (window as unknown as { testWsl: { hash: string } }).testWsl.hash =
+      "b".repeat(64);
+  });
+  await page.getByRole("button", { name: "切换项目", exact: true }).click();
+  await expect(page.locator("dialog.projects")).toHaveCount(0);
+  await expect(start).toBeDisabled();
+  await expect(page.locator(".flash-map")).toContainText("固件已更改");
+  await browse.first().click();
+  await expect(start).toBeEnabled();
+  await start.click();
+  await expect.poll(async () => (await readState()).path).toBe(expected);
+});

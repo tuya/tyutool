@@ -10,6 +10,7 @@ import {
 import { useI18n } from "vue-i18n";
 import { useCopyFeedback } from "@/composables/useCopyFeedback";
 import { useFirmwareFlashContext } from "../context";
+import { wslDistribution } from "../wsl-path";
 import FlashAddressMap from "./FlashAddressMap.vue";
 import { validateAddrRange, parseHexAddr } from "../hex";
 
@@ -26,6 +27,12 @@ import { validateAddrRange, parseHexAddr } from "../hex";
 
 const { t } = useI18n();
 const ctx = useFirmwareFlashContext();
+const missingWsl = computed(() =>
+  ctx.flashSegments.some(
+    (s) => wslDistribution(s.firmwarePath) && !s.inspection && !s.inspecting,
+  ),
+);
+
 const { onPickFile, addSegment, removeSegment } = ctx;
 const rootRef = ref<HTMLElement | null>(null);
 const { state: copyState, message: copyMessage, copy } = useCopyFeedback();
@@ -121,6 +128,23 @@ const segmentErrors = computed<Record<string, string>>(() => {
     <p class="mb-2 text-xs leading-snug text-[var(--ty-text-muted)]">
       {{ t("flash.hexHint") }} {{ t("flash.rangeExplanation") }}
     </p>
+
+    <div
+      v-if="missingWsl"
+      class="mb-2 flex flex-wrap items-center gap-2 text-xs"
+    >
+      <span class="text-[var(--ty-danger)]">{{
+        t("projects.wslUnavailable")
+      }}</span>
+      <button
+        class="ty-btn-secondary rounded-md px-2 py-1"
+        type="button"
+        :disabled="ctx.busy"
+        @click="ctx.retryWslFirmware()"
+      >
+        {{ t("projects.retry") }}
+      </button>
+    </div>
 
     <!-- Use the table only when the operation card has enough room for every field. -->
     <div class="segment-layout hidden overflow-x-auto @min-[600px]:block">
@@ -316,6 +340,7 @@ const segmentErrors = computed<Record<string, string>>(() => {
               >
                 {{ t("flash.browse") }}
               </button>
+
               <button
                 v-if="index > 0"
                 type="button"

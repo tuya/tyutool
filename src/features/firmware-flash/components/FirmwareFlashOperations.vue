@@ -516,6 +516,7 @@ const credentialErrors = computed(() =>
               </p>
             </div>
             <label
+              v-if="!ctx.projectMode"
               class="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--ty-text-muted)]"
             >
               <input

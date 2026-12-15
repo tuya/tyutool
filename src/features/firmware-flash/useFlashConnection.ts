@@ -26,6 +26,7 @@ export interface FlashConnectionDeps {
   connected: Ref<boolean>;
   autoConnected: Ref<boolean>;
   busy: ComputedRef<boolean>;
+  projectMode?: Ref<boolean>;
   appendLog: (line: string) => void;
   /** Cancel + reset a running operation (progress state lives in the store). */
   onCancelRunningOperation: () => void;
@@ -105,7 +106,10 @@ export function useFlashConnection(deps: FlashConnectionDeps) {
           const exists = ports.some(
             (p) => p.path === deps.selectedSerialPort.value,
           );
-          if (!exists) {
+          if (
+            !exists &&
+            (!deps.projectMode?.value || !deps.selectedSerialPort.value)
+          ) {
             deps.selectedSerialPort.value = ports[0].path;
           }
           // Only log when the port list actually changed
@@ -119,7 +123,7 @@ export function useFlashConnection(deps: FlashConnectionDeps) {
             );
           }
         } else {
-          deps.selectedSerialPort.value = "";
+          if (!deps.projectMode?.value) deps.selectedSerialPort.value = "";
           deps.connected.value = false;
           if (fingerprint !== lastScanFingerprint) {
             deps.appendLog(t("flash.log.noPortsFound"));
@@ -130,7 +134,7 @@ export function useFlashConnection(deps: FlashConnectionDeps) {
         portsRefreshError.value = t("flash.log.portsListFailed");
         deps.appendLog(t("flash.log.portsListFailed"));
         serialPortOptions.value = [];
-        deps.selectedSerialPort.value = "";
+        if (!deps.projectMode?.value) deps.selectedSerialPort.value = "";
         deps.connected.value = false;
         lastScanFingerprint = undefined;
       }
@@ -165,7 +169,11 @@ export function useFlashConnection(deps: FlashConnectionDeps) {
           const exists = ports.some(
             (p) => p.path === deps.selectedSerialPort.value,
           );
-          if (!exists) deps.selectedSerialPort.value = ports[0].path;
+          if (
+            !exists &&
+            (!deps.projectMode?.value || !deps.selectedSerialPort.value)
+          )
+            deps.selectedSerialPort.value = ports[0].path;
           if (fingerprint !== lastScanFingerprint) {
             deps.appendLog(
               t("flash.log.portsFound", {
@@ -176,7 +184,7 @@ export function useFlashConnection(deps: FlashConnectionDeps) {
             );
           }
         } else {
-          deps.selectedSerialPort.value = "";
+          if (!deps.projectMode?.value) deps.selectedSerialPort.value = "";
           deps.connected.value = false;
           if (fingerprint !== lastScanFingerprint) {
             deps.appendLog(t("flash.log.noPortsFound"));
@@ -188,7 +196,7 @@ export function useFlashConnection(deps: FlashConnectionDeps) {
         portsRefreshError.value = t("flash.log.wsConnectFailed");
         deps.appendLog(t("flash.log.wsConnectFailed"));
         serialPortOptions.value = [];
-        deps.selectedSerialPort.value = "";
+        if (!deps.projectMode?.value) deps.selectedSerialPort.value = "";
         deps.connected.value = false;
         lastScanFingerprint = undefined;
       }

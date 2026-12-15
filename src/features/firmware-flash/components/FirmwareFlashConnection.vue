@@ -26,10 +26,19 @@ const serialPortOptions = computed<TySelectOption[]>(() => {
     ...(p.optionTooltip ? { optionTooltip: p.optionTooltip } : {}),
   }));
   if (ctx.isPortFreeChipId(ctx.selectedChipId) && !isAuthTab.value) {
-    return [
-      { value: "auto", label: "USB Mass Storage (Auto)" },
-      ...realPorts,
-    ];
+    return [{ value: "auto", label: "USB Mass Storage (Auto)" }, ...realPorts];
+  }
+  if (
+    ctx.projectMode &&
+    ctx.selectedSerialPort &&
+    !realPorts.some((p) => p.value === ctx.selectedSerialPort)
+  ) {
+    realPorts.unshift({
+      value: ctx.selectedSerialPort,
+      label:
+        ctx.selectedSerialPort + " — " + t("serialDebug.conn.portUnavailable"),
+      disabled: true,
+    });
   }
   if (realPorts.length === 0) {
     return [
@@ -76,7 +85,11 @@ const chipValue = computed({
     ctx.selectedChipId = val;
     if (!wasPortFree && willBePortFree && !isAuthTab.value) {
       ctx.selectedSerialPort = "auto";
-    } else if (wasPortFree && !willBePortFree && ctx.selectedSerialPort === "auto") {
+    } else if (
+      wasPortFree &&
+      !willBePortFree &&
+      ctx.selectedSerialPort === "auto"
+    ) {
       ctx.selectedSerialPort = ctx.SERIAL_PORT_OPTIONS[0]?.value ?? "";
     }
   },

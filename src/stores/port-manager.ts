@@ -132,6 +132,7 @@ export const usePortManagerStore = defineStore("port-manager", () => {
   }
 
   return {
+    hasClaims: () => owners.value.size > 0 || releasing.value.size > 0,
     acquire,
     release,
     registerResume,

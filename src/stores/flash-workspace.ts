@@ -33,6 +33,7 @@ export interface FlashWorkspaceSerialized {
   flashSegments: Array<{
     id: string;
     firmwarePath: string;
+    sha256?: string;
     startAddr: string;
     endAddr: string;
   }>;
@@ -151,7 +152,15 @@ export function parseFlashWorkspaceJson(
         typeof seg.id === "string" && seg.id.length > 0
           ? seg.id
           : Math.random().toString(36).substring(2, 9);
-      flashSegments.push({ id, firmwarePath, startAddr, endAddr });
+      flashSegments.push({
+        id,
+        firmwarePath,
+        startAddr,
+        endAddr,
+        ...(typeof seg.sha256 === "string" && /^[0-9a-f]{64}$/.test(seg.sha256)
+          ? { sha256: seg.sha256 }
+          : {}),
+      });
     }
     const baud = normalizeBaud(chipId, rec.selectedBaudRate);
     const authBaud = normalizeAuthBaud(chipId, rec.authBaudRate);
@@ -230,6 +239,7 @@ export async function loadFlashWorkspaceFromStorage(): Promise<FlashWorkspaceSer
 /** Save workspace JSON. */
 export async function saveFlashWorkspaceToStorage(
   data: FlashWorkspaceSerialized,
+  strict = false,
 ): Promise<void> {
   const json = JSON.stringify(data);
   if (isTauriRuntime()) {
@@ -238,13 +248,15 @@ export async function saveFlashWorkspaceToStorage(
       const store = await Store.load(STORE_FILE);
       await store.set(WORKSPACE_JSON_KEY, json);
       await store.save();
-    } catch {
+    } catch (error) {
+      if (strict) throw error;
       /* ignore */
     }
   } else {
     try {
       localStorage.setItem(WORKSPACE_JSON_KEY, json);
-    } catch {
+    } catch (error) {
+      if (strict) throw error;
       /* ignore */
     }
   }
