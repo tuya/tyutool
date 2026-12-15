@@ -70,6 +70,7 @@ export function planFlash(chip: string, segments: FlashSegment[]) {
   const ranges: PlannedSegment[] = [];
   const conflicts: Range[] = [];
   const errors: string[] = [];
+  const unreadable: number[] = [];
   const warnings: string[] = [];
   const packaged = chip.startsWith("jieli");
   const mapped = chip === "gd32vw553" || chip === "rtl8711daf";
@@ -92,7 +93,7 @@ export function planFlash(chip: string, segments: FlashSegment[]) {
     }
     const size = seg.inspection?.size;
     if (size === undefined || !seg.inspection) {
-      errors.push(t("flash.plan.unreadable", { n }));
+      unreadable.push(n);
       continue;
     }
     if (!size) {
@@ -182,6 +183,17 @@ export function planFlash(chip: string, segments: FlashSegment[]) {
       eraseEnd,
       sha256: seg.inspection.sha256,
     });
+  }
+  if (unreadable.length === 1) {
+    errors.push(t("flash.plan.unreadable", { n: unreadable[0] }));
+  } else if (unreadable.length > 1) {
+    errors.push(
+      t("flash.plan.unreadableSegments", {
+        segments: unreadable.join(
+          i18n.global.locale.value === "zh-CN" ? "、" : ", ",
+        ),
+      }),
+    );
   }
   let used = 0,
     edge = 0;

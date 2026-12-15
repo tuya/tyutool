@@ -281,6 +281,7 @@
       "error": "Blocked",
       "warning": "Review",
       "checking": "Checking segment {n}…",
+      "unreadableSegments": "Cannot read segments {segments}. Select their files again.",
       "unreadable": "Cannot read segment {n}. Select its file again.",
       "changed": "Segment {n} changed. Flashing stopped. Select the file again and review its address.",
       "invalid": "Invalid address in segment {n}.",
