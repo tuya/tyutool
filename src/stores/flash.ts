@@ -16,6 +16,10 @@ import {
 import { useFlashLog } from "@/features/firmware-flash/useFlashLog";
 import { useFlashProgress } from "@/features/firmware-flash/useFlashProgress";
 import { useFlashConnection } from "@/features/firmware-flash/useFlashConnection";
+import {
+  inspectFirmware,
+  planFlash,
+} from "@/features/firmware-flash/flash-plan";
 import { validateOperation } from "@/features/firmware-flash/validate-operation";
 import { triggerBrowserDownload } from "@/features/firmware-flash/browser-download";
 import { usePortManagerStore } from "@/stores/port-manager";
@@ -250,7 +254,13 @@ export const useFlashStore = defineStore("flash", () => {
     }
   }
 
-  const busy = computed(() => flashPhase.value === "running");
+  const checkingPlan = ref(false);
+  const busy = computed(
+    () => checkingPlan.value || flashPhase.value === "running",
+  );
+  const flashPlan = computed(() =>
+    planFlash(selectedChipId.value, flashSegments.value),
+  );
 
   watch(activeTab, (tab) => {
     if (workspaceRestoreMuted.value) {
@@ -308,13 +318,32 @@ export const useFlashStore = defineStore("flash", () => {
     return `${dir}${sep}${name}`;
   });
 
-  function updateFlashEndAddr(index: number, fileSize: number): void {
-    const seg = flashSegments.value[index];
-    const startVal = parseHexAddr(seg.startAddr);
-    const start = startVal !== null ? Number(startVal) : 0;
-    seg.firmwareSize = fileSize;
-    const end = start + fileSize;
-    seg.endAddr = `0x${end.toString(16).toUpperCase().padStart(8, "0")}`;
+  const pendingInspections = new WeakMap<FlashSegment, symbol>();
+  async function selectFirmware(
+    seg: FlashSegment,
+    path: string,
+    file: File | null,
+  ) {
+    const ticket = Symbol();
+    pendingInspections.set(seg, ticket);
+    seg.firmwarePath = path;
+    seg.firmwareFile = file;
+    seg.inspection = undefined;
+    seg.inspecting = false;
+    if (!path || (!file && !isTauriRuntime())) return;
+    seg.inspecting = true;
+    try {
+      const info = await inspectFirmware(path, file);
+      if (pendingInspections.get(seg) !== ticket) return;
+      seg.inspection = info;
+      const start = parseHexAddr(seg.startAddr);
+      if (start !== null)
+        seg.endAddr = formatBigIntAddrHex(start + BigInt(info.size));
+    } catch {
+      // The plan explains how to recover from a missing or unreadable file.
+    } finally {
+      if (pendingInspections.get(seg) === ticket) seg.inspecting = false;
+    }
   }
 
   /** Default start/end for a new row: chain from previous segment's end (same value until a file sets the end). */
@@ -330,6 +359,7 @@ export const useFlashStore = defineStore("flash", () => {
 
   async function onPickFile(index = 0): Promise<void> {
     activeSegmentIndex.value = index;
+    const seg = flashSegments.value[index];
     if (isTauriRuntime()) {
       try {
         const { open } = await import("@tauri-apps/plugin-dialog");
@@ -348,19 +378,7 @@ export const useFlashStore = defineStore("flash", () => {
             },
           ],
         });
-        if (selected !== null) {
-          flashSegments.value[index].firmwarePath = selected;
-          flashSegments.value[index].firmwareSize = undefined;
-          try {
-            const { invoke } = await import("@tauri-apps/api/core");
-            const size = await invoke<number>("get_file_size", {
-              path: selected,
-            });
-            updateFlashEndAddr(index, size);
-          } catch {
-            /* get_file_size not available, skip auto-calc */
-          }
-        }
+        if (selected !== null) await selectFirmware(seg, selected, null);
       } catch {
         /* ignore */
       }
@@ -371,12 +389,7 @@ export const useFlashStore = defineStore("flash", () => {
         crypto.randomUUID(),
         ".bin,.hex,.elf,.img",
       );
-      if (result) {
-        flashSegments.value[index].firmwarePath = result.path;
-        flashSegments.value[index].firmwareSize = result.file?.size;
-        flashSegments.value[index].firmwareFile = result.file;
-        if (result.file) updateFlashEndAddr(index, result.file.size);
-      }
+      if (result) await selectFirmware(seg, result.path, result.file);
       return;
     }
     fileInputRef.value?.click();
@@ -387,12 +400,7 @@ export const useFlashStore = defineStore("flash", () => {
     const file = input.files?.[0];
     const index = activeSegmentIndex.value;
     const seg = flashSegments.value[index];
-    seg.firmwarePath = file ? file.name : "";
-    seg.firmwareFile = file ?? null;
-    seg.firmwareSize = file?.size;
-    if (file) {
-      updateFlashEndAddr(index, file.size);
-    }
+    if (seg) void selectFirmware(seg, file?.name ?? "", file ?? null);
     input.value = "";
   }
 
@@ -658,10 +666,15 @@ export const useFlashStore = defineStore("flash", () => {
     usePortManagerStore().release(selectedSerialPort.value, "flash");
   }
 
+  function rejectPlan(message: string) {
+    clearOperationResult();
+    flashMessage.value = message;
+    flashPhase.value = "error";
+    appendLog(t("flash.err.withMsg", { msg: message }));
+  }
+
   async function startOperation(kind: OpKind): Promise<void> {
-    if (flashPhase.value === "running") {
-      return;
-    }
+    if (busy.value) return;
 
     // ── 1. Input validation ────────────────────────────────────────
     const vErr = validateOperation(kind, operationInput.value);
@@ -671,6 +684,48 @@ export const useFlashStore = defineStore("flash", () => {
       flashPhase.value = "error";
       appendLog(vErr.logLine);
       return;
+    }
+
+    if (kind === "flash") {
+      const plan = flashPlan.value;
+      if (plan.errors.length) {
+        rejectPlan(plan.errors[0]);
+        return;
+      }
+      checkingPlan.value = true;
+      try {
+        if (plan.warnings.length) {
+          const confirmed = await showConfirmDialog({
+            title: t("flash.plan.confirm"),
+            message: plan.warnings.join("\n"),
+            kind: "warning",
+            okLabel: t("flash.plan.proceed"),
+            cancelLabel: t("common.cancel"),
+          });
+          if (!confirmed || flashPlan.value !== plan) return;
+        }
+        // Recheck after confirmation, before claiming the port. A rebuild may
+        // change the bytes without changing either the size or the path.
+        if (isTauriRuntime()) {
+          for (const [index, seg] of flashSegments.value.entries()) {
+            const current = await inspectFirmware(seg.firmwarePath, null).catch(
+              () => null,
+            );
+            if (flashPlan.value !== plan) return;
+            if (!current || current.sha256 !== seg.inspection?.sha256) {
+              seg.inspection = undefined;
+              rejectPlan(
+                t(current ? "flash.plan.changed" : "flash.plan.unreadable", {
+                  n: index + 1,
+                }),
+              );
+              return;
+            }
+          }
+        }
+      } finally {
+        checkingPlan.value = false;
+      }
     }
 
     // ── 2. Erase confirmation dialog ───────────────────────────────
@@ -1025,18 +1080,9 @@ export const useFlashStore = defineStore("flash", () => {
       workspaceRestoreMuted.value = false;
     }
     if (isTauriRuntime()) {
-      for (let i = 0; i < flashSegments.value.length; i++) {
-        const p = flashSegments.value[i].firmwarePath.trim();
-        if (!p) {
-          continue;
-        }
-        try {
-          const { invoke } = await import("@tauri-apps/api/core");
-          const size = await invoke<number>("get_file_size", { path: p });
-          updateFlashEndAddr(i, size);
-        } catch {
-          /* ignore */
-        }
+      for (const seg of flashSegments.value) {
+        if (seg.firmwarePath && !seg.inspection && !seg.inspecting)
+          await selectFirmware(seg, seg.firmwarePath, null);
       }
     }
     rLog.info("[Flash] Workspace restored from last session");
@@ -1113,7 +1159,11 @@ export const useFlashStore = defineStore("flash", () => {
         (!authorizeUuid.value.trim() || !authorizeAuthKey.value.trim())
       )
         return t("flash.err.fillAuth");
-      return validateOperation(kind, operationInput.value)?.message ?? "";
+      return (
+        validateOperation(kind, operationInput.value)?.message ??
+        (kind === "flash" ? flashPlan.value.errors[0] : "") ??
+        ""
+      );
     };
     return {
       flash: reason("flash"),
@@ -1199,6 +1249,7 @@ export const useFlashStore = defineStore("flash", () => {
     lockAutoScroll,
     selectedChipLabel,
     flashSegments,
+    flashPlan,
     activeSegmentIndex,
     appendLog,
     clearLogs,

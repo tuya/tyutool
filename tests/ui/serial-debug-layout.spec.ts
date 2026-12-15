@@ -267,7 +267,11 @@ test.describe("UI-09 primary button text contrast", () => {
           /* @vite-ignore */ "/src/stores/" + "flash.ts"
         );
         useSettingsStore().setTheme(theme);
-        useFlashStore().flashSegments[0].firmwarePath = "synthetic.bin";
+        Object.assign(useFlashStore().flashSegments[0], {
+          firmwarePath: "synthetic.bin",
+          endAddr: "0x1000",
+          inspection: { size: 4096, sha256: "synthetic", espId: null },
+        });
       }, theme);
       const button = page.getByRole("button", {
         name: "Start flash",

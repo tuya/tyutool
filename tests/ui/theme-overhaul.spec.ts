@@ -651,7 +651,12 @@ for (const theme of ["light", "dark"] as const) {
           const store = useFlashStore();
           store.flashSegments[0].firmwarePath =
             "C:\\Users\\LENOVO\\Downloads\\neo_tuya_1.3.0_nolicence\\firmware_application.bin";
-          store.flashSegments[0].firmwareSize = 1024;
+          store.flashSegments[0].inspection = {
+            size: 1024,
+            sha256: "0".repeat(64),
+            espId: null,
+          };
+          store.flashSegments[0].endAddr = "0x400";
         });
         await expect(page.locator(".segment-summary")).toHaveCount(0);
         const firmwarePath = page

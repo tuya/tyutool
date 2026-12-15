@@ -238,12 +238,13 @@ fn authorize_confirm_cmd(state: State<'_, ConfirmState>, confirmed: bool) -> Res
 }
 
 #[tauri::command]
-fn get_file_size(path: String) -> Result<u64, String> {
-    let size = std::fs::metadata(&path)
-        .map(|m| m.len())
-        .map_err(|e| format!("cannot stat '{}': {}", path, e))?;
-    log::debug!("[File] get_file_size: path={}, size={}", path, size);
-    Ok(size)
+async fn inspect_firmware(path: String) -> Result<tyutool_core::FirmwareInspection, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        tyutool_core::inspect_firmware(std::path::Path::new(&path))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -704,7 +705,7 @@ pub fn run() {
             batch::batch_auth_read_ports,
             serial_debug::device_reset_cmd,
             serial_debug::serial_debug_device_reset_cmd,
-            get_file_size,
+            inspect_firmware,
             check_port_available_cmd,
             check_file_exists,
             updater::fetch_url,
