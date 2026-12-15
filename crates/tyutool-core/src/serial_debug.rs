@@ -286,7 +286,7 @@ impl SerialDebugDropCounter {
 
 pub struct SerialDebugArchive {
     root_dir: std::path::PathBuf,
-    session_id: String,
+    lease: Arc<File>,
     log_path: std::path::PathBuf,
     idx_path: std::path::PathBuf,
     log_writer: std::io::BufWriter<File>,
@@ -306,6 +306,7 @@ pub struct SerialDebugArchive {
 }
 
 pub struct SerialDebugArchiveReader {
+    _lease: Arc<File>,
     log_path: std::path::PathBuf,
     idx_path: std::path::PathBuf,
 }
@@ -384,7 +385,6 @@ struct SerialDebugFilterEntry {
 
 pub struct SerialDebugFilterIndex {
     root_dir: std::path::PathBuf,
-    next_filter_id: u64,
     filters: HashMap<String, SerialDebugFilterEntry>,
 }
 
@@ -402,7 +402,7 @@ pub struct SerialDebugGeneration {
 }
 
 type SerialDebugSessionFiles = (
-    String,
+    Arc<File>,
     std::path::PathBuf,
     std::path::PathBuf,
     std::io::BufWriter<File>,
@@ -420,6 +420,17 @@ impl SerialDebugGeneration {
 
     pub fn is_current(&self, generation: u64) -> bool {
         self.current() == generation
+    }
+}
+
+impl Drop for SerialDebugFilterIndex {
+    fn drop(&mut self) {
+        for (_, entry) in self.filters.drain() {
+            let _ = std::fs::remove_file(entry.match_idx_path);
+            if let Some(path) = entry.pending_live_match_idx_path {
+                let _ = std::fs::remove_file(path);
+            }
+        }
     }
 }
 
@@ -466,7 +477,6 @@ impl SerialDebugFilterIndex {
         std::fs::create_dir_all(root_dir)?;
         Ok(Self {
             root_dir: root_dir.to_path_buf(),
-            next_filter_id: 1,
             filters: HashMap::new(),
         })
     }
@@ -499,10 +509,8 @@ struct ArchiveSessionFiles {
 /// Both halves of a pair are removed together — an orphan `.idx` indexes
 /// nothing and an orphan `.ndjson` cannot be paged.
 ///
-/// Ordering is by mtime (oldest first), not by filename as in
-/// `prune_log_files`: an archive that is still being written keeps its mtime
-/// fresh, so mtime ordering protects the live archives of this process *and* of
-/// the other `tyutool-serve` WebSocket connections that share this directory.
+/// Modification time orders candidates. A nonblocking lock protects idle
+/// writers and background readers, including those in another process.
 fn prune_serial_debug_archives(root_dir: &std::path::Path) {
     let mut sessions: HashMap<String, ArchiveSessionFiles> = HashMap::new();
     let entries = match std::fs::read_dir(root_dir) {
@@ -546,9 +554,25 @@ fn prune_serial_debug_archives(root_dir: &std::path::Path) {
         if count <= 1 || (count <= MAX_ARCHIVE_SESSIONS && total <= MAX_ARCHIVE_TOTAL_BYTES) {
             break;
         }
+        let lock_path = session.paths[0].with_extension("lock");
+        // Legacy archives have no lock file. Fail closed on other I/O errors.
+        let lease = match File::options().write(true).open(&lock_path) {
+            Ok(file) => {
+                if file.try_lock().is_err() {
+                    continue;
+                }
+                Some(file)
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => continue,
+        };
         for path in &session.paths {
-            let _ = std::fs::remove_file(path);
+            if *path != lock_path {
+                let _ = std::fs::remove_file(path);
+            }
         }
+        drop(lease);
+        let _ = std::fs::remove_file(lock_path);
         count -= 1;
         total = total.saturating_sub(session.bytes);
     }
@@ -557,14 +581,13 @@ fn prune_serial_debug_archives(root_dir: &std::path::Path) {
 impl SerialDebugArchive {
     pub fn create(root_dir: &std::path::Path) -> std::io::Result<Self> {
         std::fs::create_dir_all(root_dir)?;
-        let (session_id, log_path, idx_path, log_writer, idx_writer) =
+        let (lease, log_path, idx_path, log_writer, idx_writer) =
             Self::create_session_files(root_dir)?;
-        // Prune after the new pair exists (same order as `prune_trace_files`):
-        // the fresh files are the newest, so they can never be the ones trimmed.
+        // Include the new pair in the budget while holding its lease.
         prune_serial_debug_archives(root_dir);
         Ok(Self {
             root_dir: root_dir.to_path_buf(),
-            session_id,
+            lease,
             log_path,
             idx_path,
             log_writer,
@@ -598,9 +621,9 @@ impl SerialDebugArchive {
         self.idx_writer.flush()?;
         let old_log_path = self.log_path.clone();
         let old_idx_path = self.idx_path.clone();
-        let (session_id, log_path, idx_path, log_writer, idx_writer) =
+        let (lease, log_path, idx_path, log_writer, idx_writer) =
             Self::create_session_files(&self.root_dir)?;
-        self.session_id = session_id;
+        self.lease = lease;
         self.log_path = log_path;
         self.idx_path = idx_path;
         self.log_writer = log_writer;
@@ -610,6 +633,7 @@ impl SerialDebugArchive {
         self.capped = false;
         self.pending_tx.clear();
         self.pending_rx.clear();
+        let _ = std::fs::remove_file(old_log_path.with_extension("lock"));
         let _ = std::fs::remove_file(old_log_path);
         let _ = std::fs::remove_file(old_idx_path);
         Ok(())
@@ -850,6 +874,7 @@ impl SerialDebugArchive {
 
     pub fn snapshot_reader(&self) -> SerialDebugArchiveReader {
         SerialDebugArchiveReader {
+            _lease: Arc::clone(&self.lease),
             log_path: self.log_path.clone(),
             idx_path: self.idx_path.clone(),
         }
@@ -962,6 +987,9 @@ impl SerialDebugArchive {
         let session_id = next_serial_debug_session_id(now_ms(), std::process::id());
         let log_path = root_dir.join(format!("serial-debug-session-{session_id}.ndjson"));
         let idx_path = root_dir.join(format!("serial-debug-session-{session_id}.idx"));
+        // Keep the lock off the data files: Windows locks also restrict reads.
+        let lease = Arc::new(File::create_new(log_path.with_extension("lock"))?);
+        lease.lock()?;
         let log_writer = std::io::BufWriter::new(
             OpenOptions::new()
                 .create(true)
@@ -976,7 +1004,7 @@ impl SerialDebugArchive {
                 .write(true)
                 .open(&idx_path)?,
         );
-        Ok((session_id, log_path, idx_path, log_writer, idx_writer))
+        Ok((lease, log_path, idx_path, log_writer, idx_writer))
     }
 }
 
@@ -1218,7 +1246,10 @@ impl SerialDebugFilterIndex {
         };
 
         let def = SerialDebugFilterDefinition {
-            id: format!("filter-{}", self.next_filter_id),
+            id: format!(
+                "filter-{}",
+                next_serial_debug_session_id(now_ms(), std::process::id())
+            ),
             keyword: trimmed.to_string(),
             use_regex,
             color,
@@ -1226,7 +1257,6 @@ impl SerialDebugFilterIndex {
         let match_idx_path = self.filter_match_index_path(&def.id);
         let match_idx_writer =
             open_filter_match_index_writer(&match_idx_path).map_err(|e| e.to_string())?;
-        self.next_filter_id += 1;
         self.filters.insert(
             def.id.clone(),
             SerialDebugFilterEntry {
@@ -3274,6 +3304,70 @@ mod tests {
         assert_eq!(closed[0].raw_bytes.as_deref(), Some(&[0, 0xff, b'\r'][..]));
         assert_eq!(closed[1].raw_bytes, None);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn concurrent_archives_keep_idle_readers_alive() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut archive = SerialDebugArchive::create(dir.path()).unwrap();
+        archive
+            .append_chunk(&DebugChunk {
+                direction: Direction::Rx,
+                ts_ms: 1,
+                bytes: b"main\n".to_vec(),
+            })
+            .unwrap();
+        for path in [
+            &archive.log_path,
+            &archive.idx_path,
+            &archive.log_path.with_extension("lock"),
+        ] {
+            File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(UNIX_EPOCH)
+                .unwrap();
+        }
+        for _ in 0..MAX_ARCHIVE_SESSIONS {
+            drop(SerialDebugArchive::create(dir.path()).unwrap());
+        }
+        assert_eq!(archive.read_page(0, 1).unwrap().items[0].text, "main");
+        let reader = archive.snapshot_reader();
+        drop(archive);
+        drop(SerialDebugArchive::create(dir.path()).unwrap());
+        assert_eq!(reader.read_lines(&[1]).unwrap()[0].text, "main");
+        let path = reader.log_path.clone();
+        drop(reader);
+        drop(SerialDebugArchive::create(dir.path()).unwrap());
+        assert!(!path.exists());
+        assert!(!path.with_extension("lock").exists());
+    }
+
+    #[test]
+    fn concurrent_filters_do_not_overwrite_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut archive = SerialDebugArchive::create(dir.path()).unwrap();
+        archive
+            .append_chunk(&DebugChunk {
+                direction: Direction::Rx,
+                ts_ms: 1,
+                bytes: b"INFO\nERR\n".to_vec(),
+            })
+            .unwrap();
+        let mut a = SerialDebugFilterIndex::create(dir.path()).unwrap();
+        let mut b = SerialDebugFilterIndex::create(dir.path()).unwrap();
+        let first = a.add_filter("ERR".into(), false, "red".into(), 2).unwrap();
+        a.backfill_filter(&first.id, &archive).unwrap();
+        let second = b
+            .add_filter("INFO".into(), false, "blue".into(), 2)
+            .unwrap();
+        b.backfill_filter(&second.id, &archive).unwrap();
+        assert_eq!(
+            a.read_match_page(&first.id, 0, 1, &archive).unwrap().items[0].text,
+            "ERR"
+        );
+        assert_ne!(first.id, second.id);
     }
 
     #[test]

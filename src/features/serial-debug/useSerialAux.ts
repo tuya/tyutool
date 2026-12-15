@@ -124,7 +124,6 @@ export function useSerialAux() {
           (chunks) => chunks.forEach(receive),
           lost,
           () => {},
-          () => {},
           ({ droppedBytes }) => {
             error.value = t("serialDebug.log.chunksDropped", {
               bytes: droppedBytes,
