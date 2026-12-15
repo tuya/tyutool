@@ -96,9 +96,10 @@
       <ul>
         <li>点击“添加段（add segment）”时，新段的起始地址默认等于<strong>上一段的结束地址</strong>，省去手动输入。</li>
         <li>为某一段选择固件文件后，结束地址会<strong>自动计算</strong>为 <code>start + 文件大小</code>。</li>
-        <li>结束地址<strong>不包含在范围内</strong>。起点和终点可独立编辑，修改起点不会重算终点。每段显示已测量的文件大小和范围长度；恢复的路径尚未测量大小时会明确提示。地址错误显示在相关输入框旁。</li>
+        <li>结束地址<strong>不包含在范围内</strong>。起点和终点可独立编辑，修改起点不会重算终点。</li>
       </ul>
-      <p>只有当<strong>所有段都已填入固件路径</strong>时，Flash 按钮才会启用；任一段缺少路径时按钮保持禁用。</p>
+      <p>选择固件后，<strong>Flash 地址分布</strong>按文件大小显示本次计划写入的区域。点击色块可定位到对应分段，展开详情可核对 SHA-256。空白区域不代表设备上的数据已擦除。</p>
+      <p>缺少文件、文件为空或不可读、范围过短、地址越界或分段共用擦除扇区时，无法开始烧录。可能覆盖设备数据或识别到 ESP 镜像与所选芯片不符时，需要先确认风险。桌面版会在烧录前再次校验文件，文件变更后请重新选择。</p>
       <figure class="shot">
         <img src="../assets/images/flash-flash-tab.png" alt="Flash 标签：多段表格、起始/结束地址、Flash 按钮" loading="lazy">
         <figcaption>Flash 标签：多段表格、起始/结束地址、Flash 按钮</figcaption>

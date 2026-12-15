@@ -10,6 +10,7 @@ import {
 import { useI18n } from "vue-i18n";
 import { useCopyFeedback } from "@/composables/useCopyFeedback";
 import { useFirmwareFlashContext } from "../context";
+import FlashAddressMap from "./FlashAddressMap.vue";
 import { validateAddrRange, parseHexAddr } from "../hex";
 
 /**
@@ -394,7 +395,7 @@ const segmentErrors = computed<Record<string, string>>(() => {
       ref="addRef"
       v-if="ctx.flashSegments.length < MAX_SEGMENTS"
       type="button"
-      class="mt-4 flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--ty-border)] py-2 text-[var(--ty-text-muted)] transition-all hover:border-[var(--ty-primary)] hover:text-[var(--ty-primary)]"
+      class="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--ty-border)] py-2 text-[var(--ty-text-muted)] transition-all hover:border-[var(--ty-primary)] hover:text-[var(--ty-primary)]"
       :disabled="ctx.busy"
       @click="addSegment"
     >
@@ -405,6 +406,7 @@ const segmentErrors = computed<Record<string, string>>(() => {
         }})</span
       >
     </button>
+    <FlashAddressMap />
     <p
       v-if="copyMessage"
       class="absolute right-3 top-2 z-10 rounded-md border border-[var(--ty-border)] bg-[var(--ty-surface)] px-2 py-1 text-xs shadow-sm"
