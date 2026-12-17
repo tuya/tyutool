@@ -1,14 +1,11 @@
 <script setup lang="ts">
+import { computed, nextTick, onDeactivated, ref, useId, watch } from "vue";
 import {
-  computed,
-  nextTick,
-  onUnmounted,
-  onDeactivated,
-  ref,
-  useId,
-  watch,
-} from "vue";
-import { sendHistoryKey } from "../send-history";
+  useSendSchedule,
+  type SendSchedule,
+  type Timing,
+} from "../useSendSchedule";
+import SerialDebugTimerControls from "./SerialDebugTimerControls.vue";
 import { useI18n } from "vue-i18n";
 import { useSerialDebugStore } from "@/stores/serial-debug";
 import type { SendHistoryEntry, SendMode } from "../types";
@@ -57,47 +54,26 @@ const sendPreview = computed(() => {
   );
 });
 const toolsOpen = ref(false);
-const intervalMs = ref(1000);
-const repeating = ref(false);
-let timer: ReturnType<typeof setTimeout> | undefined;
-let generation = 0;
-function stopRepeat() {
-  generation++;
-  clearTimeout(timer);
-  repeating.value = false;
-}
-function startRepeat() {
-  const delay = intervalMs.value;
-  if (
-    !Number.isInteger(delay) ||
-    delay < 100 ||
-    delay > 3600000 ||
-    !s.open ||
-    s.sending ||
-    !s.sendInput ||
-    hexPreview.value?.invalid
-  )
-    return;
-  const run = ++generation;
-  repeating.value = true;
-  async function tick() {
-    const ok = await s.send(true);
-    if (run !== generation) return;
-    if (!ok) {
-      stopRepeat();
-      return;
-    }
-    timer = setTimeout(tick, delay);
-  }
-  void tick();
+const props = defineProps<{ schedule?: SendSchedule }>();
+const { active, stop, start } = props.schedule ?? useSendSchedule();
+const canSchedule = computed(
+  () =>
+    s.open &&
+    !s.opening &&
+    !s.sending &&
+    !!s.sendInput &&
+    !hexPreview.value?.invalid,
+);
+function scheduleDraft(timing: Timing) {
+  if (canSchedule.value) start("draft", s.port, timing, () => s.send(true));
 }
 watch(
   () => [s.open, s.opening, s.port, s.sendInput, s.sendMode, s.ending],
-  stopRepeat,
+  () => {
+    if (active.value?.source === "draft") stop();
+  },
   { flush: "sync" },
 );
-onDeactivated(stopRepeat);
-onUnmounted(stopRepeat);
 function appendCrc() {
   const bytes = hexPreview.value?.bytes;
   if (!bytes?.length) return;
@@ -170,7 +146,7 @@ function onKey(ev: KeyboardEvent): void {
   if (composing.value || ev.isComposing || ev.keyCode === 229) return;
   if (ev.key === "Enter") {
     ev.preventDefault();
-    if (!repeating.value) void submit();
+    if (!active.value) void submit();
   } else if (ev.key === "ArrowUp") {
     if (s.sendHistory.length === 0) return;
     ev.preventDefault();
@@ -216,194 +192,174 @@ function onHistoryKey(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <div
-    class="send-bar flex flex-wrap items-center gap-2 rounded-xl border border-[var(--ty-border)] bg-[var(--ty-surface)] p-2"
-  >
-    <div
-      class="mode-toggle flex overflow-hidden rounded-lg border border-[var(--ty-border)]"
-    >
-      <button
-        type="button"
-        :class="{ active: s.sendMode === 'ascii' }"
-        :aria-pressed="s.sendMode === 'ascii'"
-        class="mode-btn"
-        @click="s.sendMode = 'ascii'"
+  <div class="send-bar flex flex-wrap items-center gap-2 px-3 py-2">
+    <div class="composer flex w-full flex-wrap items-center gap-2">
+      <div
+        class="mode-toggle flex overflow-hidden rounded-lg border border-[var(--ty-border)]"
       >
-        ASCII
-      </button>
-      <button
-        type="button"
-        :class="{ active: s.sendMode === 'hex' }"
-        :aria-pressed="s.sendMode === 'hex'"
-        class="mode-btn"
-        @click="s.sendMode = 'hex'"
-      >
-        Hex
-      </button>
-    </div>
-    <div class="min-w-[8rem] flex-1">
-      <input
-        ref="inputRef"
-        type="text"
-        class="input w-full"
-        :aria-label="t('serialDebug.send.inputLabel')"
-        :aria-invalid="!!s.sendInput && !!hexPreview?.invalid"
-        :aria-describedby="
-          [
-            sendPreview ? previewId : '',
-            sendStatus ? sendStatusId : '',
-            sendErrorText ? sendErrorId : '',
-          ]
-            .filter(Boolean)
-            .join(' ') || undefined
-        "
-        :placeholder="
-          s.sendMode === 'hex'
-            ? '55 AA 01 · 0x55, 0xAA'
-            : t('serialDebug.send.placeholder')
-        "
-        v-model="s.sendInput"
-        @input="onDraftInput"
-        @keydown="onKey"
-        @compositionstart="composing = true"
-        @compositionend="composing = false"
-      />
-    </div>
-
-    <div class="history-wrap">
-      <button
-        ref="historyTriggerRef"
-        type="button"
-        class="btn-icon"
-        :aria-label="t('serialDebug.send.history')"
-        :aria-expanded="historyOpen"
-        :aria-controls="historyOpen ? historyId : undefined"
-        @keydown="onHistoryKey"
-        @click="historyOpen = !historyOpen"
-      >
-        <FontAwesomeIcon :icon="['fas', 'clock-rotate-left']" />
-      </button>
-      <SerialDebugSendHistory
-        v-if="historyOpen"
-        :id="historyId"
-        :trigger="historyTriggerRef"
-        @close="closeHistory"
-        @fill="selectHistory"
-      />
-    </div>
-    <button
-      v-if="historyDraft"
-      type="button"
-      class="btn-icon restore-draft"
-      @click="restoreDraft"
-    >
-      {{ t("serialDebug.history.restoreDraft") }}
-    </button>
-
-    <select
-      v-if="s.sendMode === 'ascii'"
-      class="check-row rounded-md border border-[var(--ty-border)] bg-[var(--ty-field)] p-1.5 text-xs"
-      v-model="s.ending"
-      :aria-label="t('serialDebug.tools.ending')"
-    >
-      <option value="none">{{ t("serialDebug.history.noNewline") }}</option>
-      <option>CR</option>
-      <option>LF</option>
-      <option>CRLF</option>
-    </select>
-    <button
-      type="button"
-      class="btn-icon text-xs"
-      :aria-expanded="toolsOpen"
-      @click="toolsOpen = !toolsOpen"
-    >
-      {{ t("serialDebug.tools.options") }}
-    </button>
-    <button
-      v-if="repeating"
-      type="button"
-      class="btn-primary"
-      @click="stopRepeat"
-    >
-      {{ t("serialDebug.tools.stop") }}
-    </button>
-    <button
-      v-else
-      type="button"
-      class="btn-primary"
-      :disabled="
-        !s.open || !s.sendInput || s.sending || hexPreview?.invalid || repeating
-      "
-      :aria-busy="s.sending"
-      :aria-describedby="sendStatus ? sendStatusId : undefined"
-      :title="sendStatus || undefined"
-      @click="submit"
-    >
-      {{
-        t(s.sending ? "serialDebug.send.sending" : "serialDebug.send.sendBtn")
-      }}
-    </button>
-    <div
-      v-if="toolsOpen"
-      class="flex w-full flex-wrap items-center gap-2 text-xs"
-    >
-      <label
-        >{{ t("serialDebug.tools.interval") }}
+        <button
+          type="button"
+          :class="{ active: s.sendMode === 'ascii' }"
+          :aria-pressed="s.sendMode === 'ascii'"
+          class="mode-btn"
+          @click="s.sendMode = 'ascii'"
+        >
+          ASCII
+        </button>
+        <button
+          type="button"
+          :class="{ active: s.sendMode === 'hex' }"
+          :aria-pressed="s.sendMode === 'hex'"
+          class="mode-btn"
+          @click="s.sendMode = 'hex'"
+        >
+          Hex
+        </button>
+      </div>
+      <div class="min-w-[8rem] flex-1">
         <input
-          class="w-24 rounded border border-[var(--ty-border)] bg-[var(--ty-field)] p-1"
-          type="number"
-          min="100"
-          max="3600000"
-          v-model.number="intervalMs"
-          :disabled="repeating"
+          ref="inputRef"
+          type="text"
+          class="input w-full"
+          :aria-label="t('serialDebug.send.inputLabel')"
+          :aria-invalid="!!s.sendInput && !!hexPreview?.invalid"
+          :aria-describedby="
+            [
+              sendPreview ? previewId : '',
+              sendStatus ? sendStatusId : '',
+              sendErrorText ? sendErrorId : '',
+            ]
+              .filter(Boolean)
+              .join(' ') || undefined
+          "
+          :placeholder="
+            s.sendMode === 'hex'
+              ? '55 AA 01 · 0x55, 0xAA'
+              : t('serialDebug.send.placeholder')
+          "
+          v-model="s.sendInput"
+          @input="onDraftInput"
+          @keydown="onKey"
+          @compositionstart="composing = true"
+          @compositionend="composing = false"
         />
-        ms</label
+      </div>
+
+      <div class="history-wrap">
+        <button
+          ref="historyTriggerRef"
+          type="button"
+          class="btn-icon"
+          :aria-label="t('serialDebug.send.history')"
+          :aria-expanded="historyOpen"
+          :aria-controls="historyOpen ? historyId : undefined"
+          @keydown="onHistoryKey"
+          @click="historyOpen = !historyOpen"
+        >
+          <FontAwesomeIcon :icon="['fas', 'clock-rotate-left']" />
+        </button>
+        <SerialDebugSendHistory
+          v-if="historyOpen"
+          :id="historyId"
+          :trigger="historyTriggerRef"
+          @close="closeHistory"
+          @fill="selectHistory"
+        />
+      </div>
+      <button
+        v-if="historyDraft"
+        type="button"
+        class="btn-icon restore-draft"
+        @click="restoreDraft"
       >
+        {{ t("serialDebug.history.restoreDraft") }}
+      </button>
+
+      <select
+        v-if="s.sendMode === 'ascii'"
+        class="check-row rounded-md border border-[var(--ty-border)] bg-[var(--ty-field)] p-1.5 text-xs"
+        v-model="s.ending"
+        :aria-label="t('serialDebug.tools.ending')"
+      >
+        <option value="none">{{ t("serialDebug.history.noNewline") }}</option>
+        <option>CR</option>
+        <option>LF</option>
+        <option>CRLF</option>
+      </select>
       <button
         type="button"
-        class="btn-icon"
-        :disabled="
-          repeating ||
-          !s.open ||
-          s.sending ||
-          !s.sendInput ||
-          hexPreview?.invalid ||
-          !Number.isInteger(intervalMs) ||
-          intervalMs < 100 ||
-          intervalMs > 3600000
-        "
-        @click="startRepeat"
+        class="btn-icon options text-xs"
+        :aria-expanded="toolsOpen && !active"
+        :disabled="!!active"
+        @click="toolsOpen = !toolsOpen"
       >
-        {{ t("serialDebug.tools.repeat") }}
+        {{ t("serialDebug.tools.options") }}
       </button>
+      <button v-if="active" type="button" class="btn-primary" @click="stop">
+        {{ t("serialDebug.tools.stop") }}
+      </button>
+      <button
+        v-else
+        type="button"
+        class="btn-primary"
+        :disabled="!s.open || !s.sendInput || s.sending || hexPreview?.invalid"
+        :aria-busy="s.sending"
+        :aria-describedby="sendStatus ? sendStatusId : undefined"
+        :title="sendStatus || undefined"
+        @click="submit"
+      >
+        {{
+          t(s.sending ? "serialDebug.send.sending" : "serialDebug.send.sendBtn")
+        }}
+      </button>
+    </div>
+    <div
+      v-if="active"
+      class="flex w-full items-center gap-2 text-xs tabular-nums"
+      role="status"
+    >
+      <strong>{{ active.port }}</strong>
+      <span class="max-w-48 truncate">{{
+        active.source === "quick"
+          ? active.name || t("serialDebug.quick.title")
+          : t("serialDebug.send.inputLabel")
+      }}</span>
+      <span>{{
+        active.timing.count === null
+          ? t("serialDebug.tools.waiting", { ms: active.timing.delay })
+          : t("serialDebug.tools.running", {
+              ms: active.timing.delay,
+              n: active.sent,
+              total: active.timing.count || "∞",
+            })
+      }}</span>
+    </div>
+    <div
+      v-show="toolsOpen && !active"
+      class="flex min-w-0 flex-wrap items-center gap-3 text-xs"
+    >
+      <SerialDebugTimerControls
+        :disabled="!canSchedule || !!active"
+        @start="scheduleDraft"
+      />
       <button
         v-if="hexPreview"
         type="button"
         class="btn-icon"
-        :disabled="hexPreview.invalid || repeating"
+        :disabled="hexPreview.invalid"
         @click="appendCrc"
       >
         {{ t("serialDebug.tools.crc") }}
       </button>
-      <span v-if="s.sendHistory.some((e) => e.favorite)">{{
-        t("serialDebug.tools.quick")
-      }}</span>
-      <div class="flex min-w-0 flex-1 gap-1 overflow-x-auto">
-        <button
-          v-for="entry in s.sendHistory.filter((e) => e.favorite)"
-          :key="sendHistoryKey(entry)"
-          type="button"
-          class="btn-icon max-w-44 shrink-0 truncate"
-          :title="entry.text"
-          @click="selectHistory(entry)"
-        >
-          {{ entry.name || entry.text }}
-        </button>
-      </div>
     </div>
     <div
       v-if="sendPreview || sendStatus || sendErrorText"
-      class="send-feedback flex min-h-4 w-full flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--ty-text-muted)]"
+      :class="
+        toolsOpen && !active && !sendErrorText && !hexPreview
+          ? 'ml-auto'
+          : 'w-full'
+      "
+      class="send-feedback flex min-h-4 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--ty-text-muted)]"
     >
       <span
         v-if="sendPreview"
@@ -494,5 +450,24 @@ function onHistoryKey(event: KeyboardEvent): void {
 .restore-draft {
   font-size: 0.75rem;
   white-space: nowrap;
+}
+
+.composer > :is(.mode-toggle, .check-row, .btn-primary, .btn-icon),
+.history-wrap > button,
+.send-bar .input {
+  height: 36px;
+}
+.composer > .btn-primary {
+  padding-block: 0;
+  font-size: 0.875rem;
+}
+.composer > .btn-icon,
+.history-wrap > button {
+  padding-block: 0;
+  background: transparent;
+}
+.send-bar .options[aria-expanded="true"] {
+  background: var(--ty-surface-muted);
+  border-color: var(--ty-border-strong);
 }
 </style>
