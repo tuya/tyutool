@@ -2,6 +2,8 @@
 import { computed, ref, watch, onDeactivated, nextTick } from "vue";
 import { useI18n } from "vue-i18n";
 import { useSerialDebugStore } from "@/stores/serial-debug";
+import type { SendSchedule, Timing } from "../useSendSchedule";
+import SerialDebugTimerControls from "./SerialDebugTimerControls.vue";
 import type SerialDebugAux from "./SerialDebugAux.vue";
 import type { SendHistoryEntry } from "../types";
 import {
@@ -13,7 +15,10 @@ import {
 import { recordSendHistory, sendHistoryKey } from "../send-history";
 import { MAX_FAVORITE_COMMANDS } from "../constants";
 
-const props = defineProps<{ aux?: InstanceType<typeof SerialDebugAux> }>();
+const props = defineProps<{
+  schedule: SendSchedule;
+  aux?: InstanceType<typeof SerialDebugAux>;
+}>();
 defineEmits<{ collapse: []; fill: [entry: SendHistoryEntry] }>();
 const s = useSerialDebugStore();
 const { t } = useI18n();
@@ -137,6 +142,48 @@ function drop() {
   dragging.value = over.value = undefined;
 }
 
+const timerDialog = ref<HTMLDialogElement>();
+const selectedKey = ref("");
+const selected = computed(() =>
+  list.value.find((e) => sendHistoryKey(e) === selectedKey.value),
+);
+const approved = ref(false);
+const { active, stop, start } = props.schedule;
+function openTimer() {
+  selectedKey.value = "";
+  approved.value = false;
+  timerDialog.value?.showModal();
+}
+function scheduleCommand(timing: Timing) {
+  const entry = selected.value;
+  if (
+    !entry?.mode ||
+    !ready.value ||
+    !port.value ||
+    (entry.confirmSend && !approved.value)
+  )
+    return;
+  timerDialog.value?.close();
+  start(
+    "quick",
+    port.value,
+    timing,
+    async () => {
+      const current = selected.value;
+      if (!current || (current.confirmSend && !approved.value)) return false;
+      return !!(await transmit(current));
+    },
+    entry.name,
+  );
+}
+watch(
+  [() => selected.value?.confirmSend, () => selected.value?.name, selectedKey],
+  () => {
+    approved.value = false;
+    if (active.value?.source === "quick") stop();
+  },
+  { flush: "sync" },
+);
 function activate(e: SendHistoryEntry) {
   if (!ready.value || !e.mode) return;
   if (e.confirmSend) edit(e, true);
@@ -164,11 +211,19 @@ async function transmit(e: SendHistoryEntry) {
   notice.value = ok
     ? t("serialDebug.quick.sent", { port: target })
     : t("serialDebug.quick.failed");
+  return ok;
 }
 watch(
-  [port, secondary, () => s.open, () => props.aux?.opened],
+  [
+    port,
+    secondary,
+    () => (secondary.value ? props.aux?.opened : s.open),
+    () => !secondary.value && s.opening,
+  ],
   () => {
     notice.value = "";
+    if (active.value?.source === "quick") stop();
+    timerDialog.value?.close();
     if (confirming.value) dialog.value?.close();
   },
   { flush: "sync" },
@@ -176,15 +231,21 @@ watch(
 watch(list, (items) => {
   if (original.value && !items.includes(original.value)) dialog.value?.close();
 });
-onDeactivated(() => dialog.value?.close());
+onDeactivated(() => {
+  dialog.value?.close();
+  timerDialog.value?.close();
+});
 </script>
 
 <template>
-  <section
-    class="quick rounded-xl border border-[var(--ty-border)] bg-[var(--ty-surface)] p-2 text-xs"
-  >
-    <div class="flex flex-wrap items-center gap-2">
-      <strong>{{ t("serialDebug.quick.title") }} · {{ list.length }}</strong>
+  <section class="quick border-b border-[var(--ty-border)] px-3 py-2 text-xs">
+    <div class="quick-header flex flex-wrap items-center gap-2">
+      <strong
+        >{{ t("serialDebug.quick.title") }}
+        <span class="ml-1 font-normal text-[var(--ty-text-muted)]">{{
+          list.length
+        }}</span></strong
+      >
       <select
         v-if="groups.length"
         v-model="group"
@@ -194,11 +255,11 @@ onDeactivated(() => dialog.value?.close());
         <option v-for="g in groups" :key="g">{{ g }}</option>
       </select>
       <span
-        class="ml-auto truncate text-[var(--ty-text-muted)]"
+        class="min-w-0 flex-1 truncate text-right text-[var(--ty-text-muted)]"
         role="status"
         >{{ notice }}</span
       >
-      <label
+      <label class="flex items-center gap-1 text-[var(--ty-text-muted)]"
         >{{ t("serialDebug.quick.target") }}
         <select v-model="secondary">
           <option :value="false">
@@ -209,15 +270,19 @@ onDeactivated(() => dialog.value?.close());
           </option>
         </select>
       </label>
+      <button :disabled="!!active || !ready || !list.length" @click="openTimer">
+        <FontAwesomeIcon :icon="['fas', 'clock']" class="mr-1" />
+        {{ t("serialDebug.tools.schedule") }}
+      </button>
       <button @click="edit()">＋ {{ t("serialDebug.quick.add") }}</button>
       <button
         :aria-label="t('serialDebug.quick.collapse')"
         @click="$emit('collapse')"
       >
-        ⌄
+        <FontAwesomeIcon :icon="['fas', 'chevron-down']" />
       </button>
     </div>
-    <div class="mt-1.5 flex max-h-20 flex-wrap gap-1.5 overflow-auto">
+    <div class="mt-1.5 flex max-h-20 flex-wrap gap-2 overflow-auto">
       <span v-if="!list.length" class="py-1 text-[var(--ty-text-muted)]">{{
         t("serialDebug.quick.empty")
       }}</span>
@@ -246,7 +311,7 @@ onDeactivated(() => dialog.value?.close());
         >
         <button
           class="trigger truncate"
-          :disabled="!ready || !e.mode"
+          :disabled="!!active || !ready || !e.mode"
           @click="activate(e)"
         >
           {{ e.name || e.text }}
@@ -259,6 +324,48 @@ onDeactivated(() => dialog.value?.close());
         </button>
       </div>
     </div>
+    <dialog
+      ref="timerDialog"
+      class="timer-dialog"
+      :aria-label="t('serialDebug.tools.schedule')"
+    >
+      <div v-show="!active" class="grid gap-3">
+        <h3 class="text-base font-semibold">
+          {{ t("serialDebug.tools.schedule") }} · {{ port }}
+        </h3>
+        <select
+          v-model="selectedKey"
+          :aria-label="t('serialDebug.quick.title')"
+        >
+          <option disabled value="">{{ t("serialDebug.tools.choose") }}</option>
+          <option
+            v-for="e in visible"
+            :key="sendHistoryKey(e)"
+            :value="sendHistoryKey(e)"
+            :disabled="!e.mode"
+          >
+            {{ e.name || e.text }}
+          </option>
+        </select>
+        <pre
+          v-if="selected"
+          class="max-h-36 overflow-auto whitespace-pre-wrap break-all"
+          >{{ preview(selected) }}</pre>
+        <label v-if="selected?.confirmSend"
+          ><input type="checkbox" v-model="approved" />
+          {{ t("serialDebug.tools.approve") }}</label
+        >
+        <SerialDebugTimerControls
+          :disabled="
+            !selected?.mode || !ready || (!!selected.confirmSend && !approved)
+          "
+          @start="scheduleCommand"
+        />
+        <button class="justify-self-end" @click="timerDialog?.close()">
+          {{ t("common.cancel") }}
+        </button>
+      </div>
+    </dialog>
     <dialog
       ref="dialog"
       :aria-label="t('serialDebug.quick.title')"
@@ -422,6 +529,9 @@ dialog textarea {
 .chip {
   padding: 0;
   max-width: 16rem;
+  min-width: 5rem;
+  border-color: transparent;
+  background: var(--ty-surface-muted);
   overflow: hidden;
 }
 .chip button {
@@ -430,14 +540,14 @@ dialog textarea {
   background: transparent;
 }
 .chip .trigger {
-  padding-inline: 5px;
+  padding-inline: 2px;
+  flex: 1 1 auto;
 }
 .grip {
   cursor: grab;
   touch-action: none;
   align-self: center;
-  padding: 5px 2px 5px 6px;
-  color: var(--ty-text-muted);
+  padding-block: 5px;
   user-select: none;
 }
 dialog {
@@ -470,5 +580,42 @@ dialog textarea {
 }
 dialog strong {
   overflow-wrap: anywhere;
+}
+.timer-dialog {
+  width: min(720px, 94vw);
+}
+.timer-dialog > div {
+  min-width: 0;
+}
+
+.quick-header > button,
+.quick-header select {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ty-text);
+  padding: 3px 6px;
+}
+.quick-header select {
+  background: var(--ty-surface-muted);
+  max-width: 10rem;
+}
+.quick-header > button:last-child {
+  color: var(--ty-text-muted);
+}
+.chip:is(:hover, :focus-within) {
+  border-color: var(--ty-border-strong);
+}
+.chip button:last-child,
+.chip .grip {
+  width: 22px;
+  flex-shrink: 0;
+  padding-inline: 0;
+  text-align: center;
+  color: var(--ty-text-muted);
+}
+@media (hover: hover) and (pointer: fine) {
+  .chip:not(:hover, :focus-within, .over) :is(.grip, button:last-child) {
+    opacity: 0;
+  }
 }
 </style>

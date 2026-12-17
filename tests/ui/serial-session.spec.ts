@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "playwright/test";
+import { openUi } from "./helpers/serial-log";
 import { readFile } from "node:fs/promises";
 
 async function connect(page: Page) {
@@ -120,7 +121,7 @@ test("second port is isolated, repeat stops on editing and failed sends retain t
   const input = page.locator(".send-bar input[type=text]");
   await input.fill("PING");
   await page.getByRole("button", { name: "Send options", exact: true }).click();
-  await page.locator(".send-bar input[type=number]").fill("150");
+  await page.locator(".send-bar input[min='100']").fill("150");
   await page.getByRole("button", { name: "Repeat send" }).click();
   await expect.poll(() => client.writes.length).toBeGreaterThanOrEqual(3);
   await input.fill("NEXT");
@@ -177,7 +178,7 @@ test("quick commands preserve drafts and send exact bytes only to the selected p
   await input.fill("unsent");
   await page.getByRole("button", { name: "Quick commands" }).click();
   const panel = page.locator(".quick");
-  const dialog = panel.locator("dialog");
+  const dialog = panel.locator("dialog:not(.timer-dialog)");
   const add = async (name: string, text: string, hex = false) => {
     await panel.getByRole("button", { name: /Add command/ }).click();
     await dialog.getByLabel("Command name").fill(name);
@@ -241,7 +242,7 @@ test("quick commands reuse history favorites and validate copies before saving",
   await page.getByRole("button", { name: "Quick commands" }).click();
   const panel = page.locator(".quick");
   await panel.locator(".trigger").click({ button: "right" });
-  const dialog = panel.locator("dialog");
+  const dialog = panel.locator("dialog:not(.timer-dialog)");
   await dialog.getByRole("button", { name: "Copy as new" }).click();
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog.getByRole("alert")).toBeVisible();
@@ -257,3 +258,156 @@ test("quick commands reuse history favorites and validate copies before saving",
   await expect(panel.locator(".trigger")).toHaveText("AT");
   expect(writes).toHaveLength(1);
 });
+
+test("delayed sends keep the draft, stop on edit and respect a repeat count", async ({
+  page,
+}) => {
+  const { writes } = await connect(page);
+  const input = page.locator(".send-bar input[type=text]");
+  await input.fill("AT");
+  await page.getByRole("button", { name: "Send options" }).click();
+  const controls = page.locator(".send-bar .timer-controls");
+  const delay = controls.locator("input").first();
+  const once = controls.getByRole("button", { name: /Send once/ });
+  await delay.fill("99");
+  await expect(once).toBeDisabled();
+  await delay.fill("500");
+  await once.click();
+  expect(writes).toHaveLength(0);
+  await expect
+    .poll(() => writes)
+    .toEqual([{ port: "COM7", bytes: [65, 84, 13, 10] }]);
+  await expect(input).toHaveValue("AT");
+  await once.click();
+  await input.fill("B");
+  await page.waitForTimeout(600);
+  expect(writes).toHaveLength(1);
+  await delay.fill("150");
+  await controls.locator("input").last().fill("3");
+  await controls.getByText("Repeat send").click();
+  await expect.poll(() => writes.length).toBe(4);
+  await expect(once).toBeEnabled();
+  await page.waitForTimeout(300);
+  expect(writes.slice(1)).toEqual(
+    Array(3).fill({ port: "COM7", bytes: [66, 13, 10] }),
+  );
+});
+
+test("timed favorite requires approval and never falls back to the primary port", async ({
+  page,
+}, info) => {
+  const { writes, peers } = await connect(page);
+  await page.evaluate(async () => {
+    const { useSerialDebugStore } = await import(
+      "/src/stores/" + "serial-debug.ts"
+    );
+    useSerialDebugStore().sendHistory = [
+      {
+        name: "Frame",
+        favorite: true,
+        mode: "hex",
+        text: "55 AA",
+        appendCrlf: false,
+        sendCount: 0,
+        lastSentAt: null,
+        confirmSend: true,
+      },
+    ];
+  });
+  await page.getByRole("button", { name: "Second port" }).click();
+  await page.locator(".aux").getByRole("button", { name: "Open" }).click();
+  await page.getByRole("button", { name: "Quick commands" }).click();
+  await page.locator(".quick").getByLabel("Send to").selectOption({ index: 1 });
+  const dialog = page.locator(".timer-dialog");
+  await page.getByRole("button", { name: "Schedule send" }).click();
+  await dialog.locator("select").selectOption({ index: 1 });
+  const start = dialog.getByText("Repeat send");
+  await expect(start).toBeDisabled();
+  await dialog.getByRole("checkbox").check();
+  await dialog.locator("input[type=number]").first().fill("200");
+  await page.screenshot({ path: info.outputPath("schedule.png") });
+  await start.click();
+  await expect.poll(() => writes.length).toBeGreaterThanOrEqual(2);
+  peers.get("COM8")!({ type: "serial_debug_disconnected", message: "lost" });
+  await expect(page.getByRole("button", { name: "Stop timer" })).toHaveCount(0);
+  const n = writes.length;
+  await page.waitForTimeout(450);
+  expect(writes).toEqual(Array(n).fill({ port: "COM8", bytes: [85, 170] }));
+});
+
+test("stopping or leaving serial debug cancels a pending timer", async ({
+  page,
+}) => {
+  const { writes } = await connect(page);
+  await page.locator(".send-bar input[type=text]").fill("AT");
+  await page.getByRole("button", { name: "Send options" }).click();
+  const once = page.getByRole("button", { name: "Send once after delay" });
+  await once.click();
+  await page.getByRole("button", { name: "Stop timer" }).click();
+  await once.click();
+  await page.evaluate(async () => {
+    const url = "/src/router/index.ts";
+    const { router } = await import(url);
+    await router.push("/toolbox");
+  });
+  await expect(page.locator(".tool-card")).toBeVisible();
+  await page.waitForTimeout(1100);
+  expect(writes).toHaveLength(0);
+});
+
+for (const locale of ["zh-CN", "en"]) {
+  test(`compact send layout keeps favorites in a single panel at minimum size (${locale})`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: 1024, height: 680 });
+    await openUi(page, "/serial-debug", locale, ["COM7", "COM8"]);
+    await page.evaluate(async (locale) => {
+      const { useSerialDebugStore } = await import(
+        "/src/stores/" + "serial-debug.ts"
+      );
+      const { useSettingsStore } = await import("/src/stores/" + "settings.ts");
+      useSettingsStore().setTheme(locale === "en" ? "dark" : "light");
+      const store = useSerialDebugStore();
+      store.sendHistory = Array.from({ length: 8 }, (_, i) => ({
+        name: (locale === "en" ? "Command " : "调试命令 ") + (i + 1),
+        text: "AT" + i,
+        group: "System",
+        favorite: true,
+        mode: "ascii",
+        appendCrlf: true,
+        lastSentAt: null,
+        sendCount: 0,
+      }));
+    }, locale);
+    await page
+      .getByRole("button", {
+        name: locale === "en" ? "Quick commands" : "快捷指令",
+        exact: true,
+      })
+      .click();
+    await page.locator(".send-bar input[type=text]").fill("free");
+    await page.locator(".send-bar .options").click();
+    await expect(page.locator(".quick .trigger")).toHaveCount(8);
+    await expect(page.locator(".send-bar")).not.toContainText(
+      locale === "en" ? "Command 1" : "调试命令 1",
+    );
+    await expect(page.locator(".timer-controls:visible")).toHaveCount(1);
+    await expect(page.locator(".timer-controls:visible")).toBeInViewport({
+      ratio: 1,
+    });
+    const layout = await page.locator(".composer").evaluate((el) => {
+      const rects = Array.from(el.children).map((e) =>
+        e.getBoundingClientRect(),
+      );
+      return {
+        overflow: el.scrollWidth > el.clientWidth,
+        heights: new Set(rects.map((r) => r.height)).size,
+        rows: new Set(rects.map((r) => r.top)).size,
+      };
+    });
+    expect(layout).toEqual({ overflow: false, heights: 1, rows: 1 });
+    await page.screenshot({
+      path: info.outputPath("compact-" + locale + ".png"),
+    });
+  });
+}

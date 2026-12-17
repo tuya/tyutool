@@ -11,6 +11,8 @@ import { ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import SerialDebugAux from "./components/SerialDebugAux.vue";
 import SerialDebugQuickCommands from "./components/SerialDebugQuickCommands.vue";
+import { useSendSchedule } from "./useSendSchedule";
+const schedule = useSendSchedule();
 const sendBar = ref<InstanceType<typeof SerialDebugSendBar>>();
 const { t } = useI18n();
 const s = useSerialDebugStore();
@@ -68,57 +70,64 @@ useSerialAutoSave(s);
       v-show="aux"
       @status="auxPort = $event"
     />
-    <SerialDebugQuickCommands
-      v-show="quick"
-      @fill="sendBar?.selectHistory($event)"
-      :aux="secondary"
-      @collapse="quick = false"
-    />
-    <SerialDebugSendBar ref="sendBar">
-      <div
-        class="flex w-full flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--ty-border)] pt-1 text-xs text-[var(--ty-text-muted)]"
-      >
-        <span class="font-mono tabular-nums"
-          >RX {{ s.rxBytes }} B · {{ rx }} B/s</span
+    <div
+      class="min-w-0 rounded-xl border border-[var(--ty-border)] bg-[var(--ty-surface)]"
+    >
+      <SerialDebugQuickCommands
+        v-show="quick"
+        :schedule="schedule"
+        @fill="sendBar?.selectHistory($event)"
+        :aux="secondary"
+        @collapse="quick = false"
+      />
+      <SerialDebugSendBar ref="sendBar" :schedule="schedule">
+        <div
+          class="flex w-full flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--ty-border)] pt-1 text-xs text-[var(--ty-text-muted)]"
         >
-        <span class="font-mono tabular-nums"
-          >TX {{ s.txBytes }} B · {{ tx }} B/s</span
-        >
-        <button
-          class="ml-auto rounded border border-[var(--ty-border)] px-2 py-1 hover:bg-[var(--ty-surface-muted)]"
-          :aria-expanded="quick"
-          @click="quick = !quick"
-        >
-          {{ t("serialDebug.quick.title") }}
-        </button>
-        <button
-          class="hover:underline"
-          :aria-pressed="s.hexView"
-          @click="s.hexView = !s.hexView"
-        >
-          RX/TX · {{ s.hexView ? "Hex" : "ASCII" }}
-        </button>
-        <label class="flex items-center gap-1"
-          ><input type="checkbox" v-model="s.autoReconnect" />{{
-            t(
-              s.retryPort
-                ? "serialDebug.tools.retrying"
-                : "serialDebug.tools.reconnect",
-            )
-          }}</label
-        >
-        <button
-          class="rounded border border-[var(--ty-border)] px-2 py-1 hover:bg-[var(--ty-surface-muted)]"
-          :aria-expanded="aux"
-          @click="
-            auxMounted = true;
-            aux = !aux;
-          "
-        >
-          {{ t("serialDebug.tools.aux") }} {{ auxPort }}
-        </button>
-      </div>
-    </SerialDebugSendBar>
+          <span class="font-mono tabular-nums"
+            >RX {{ s.rxBytes }} B · {{ rx }} B/s</span
+          >
+          <span class="font-mono tabular-nums"
+            >TX {{ s.txBytes }} B · {{ tx }} B/s</span
+          >
+          <button
+            v-if="!quick"
+            class="ml-auto px-1 py-1 hover:underline"
+            :aria-expanded="quick"
+            @click="quick = !quick"
+          >
+            {{ t("serialDebug.quick.title") }}
+          </button>
+          <button
+            class="hover:underline"
+            :class="{ 'ml-auto': quick }"
+            :aria-pressed="s.hexView"
+            @click="s.hexView = !s.hexView"
+          >
+            RX/TX · {{ s.hexView ? "Hex" : "ASCII" }}
+          </button>
+          <label class="flex items-center gap-1"
+            ><input type="checkbox" v-model="s.autoReconnect" />{{
+              t(
+                s.retryPort
+                  ? "serialDebug.tools.retrying"
+                  : "serialDebug.tools.reconnect",
+              )
+            }}</label
+          >
+          <button
+            class="px-1 py-1 hover:underline"
+            :aria-expanded="aux"
+            @click="
+              auxMounted = true;
+              aux = !aux;
+            "
+          >
+            {{ t("serialDebug.tools.aux") }} {{ auxPort }}
+          </button>
+        </div>
+      </SerialDebugSendBar>
+    </div>
     <SerialDebugRxSelectionHexPopup />
   </div>
 </template>
