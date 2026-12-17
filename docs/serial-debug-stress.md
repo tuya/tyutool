@@ -5,6 +5,30 @@ This note describes how to validate the serial-debug high-throughput fixes on ma
 - Script: `scripts/serial-debug-stress.py`
 - Purpose: generate sustained PTY traffic with optional filter keywords, ANSI lines, and long logical lines
 
+## Automated Linux checks
+
+The standard Rust CI job exercises the WebSocket handler with a kernel PTY.
+It checks binary sends, acknowledgements, incoming chunks, history on close,
+late writes and reopening. A missing PTY fails the test.
+
+The [Serial stability workflow](../.github/workflows/serial-stability.yml)
+is scheduled daily at 19:23 UTC (03:23 in China the next day). It also runs
+on changes to the workflow or the PTY test file and supports manual dispatch.
+Run the same test locally on Linux with a working `/dev/pts` mount.
+
+```bash
+cargo test --locked -p tyutool-serve --lib serial_pty::sustained_serial_sessions -- --exact --ignored --nocapture
+```
+
+The test keeps one WebSocket open across eight serial sessions. Each session
+checks one binary command and 4 MiB of numbered device output. After each
+close it checks the cumulative archive line count and the last line. The
+expected final count is 32,776 lines including eight transmitted commands.
+The five-minute timeout guards against stalls. Each 16 KiB block waits for
+its return before the next write, so this measures data integrity under
+repeated use. Use the manual scenarios below for throughput, UI and memory
+observations.
+
 ## Regression acceptance covered by software tests
 
 - An unterminated RX/TX prompt or binary response appears in the All view after
