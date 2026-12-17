@@ -194,6 +194,7 @@ function onKey(ev: KeyboardEvent): void {
     restoreDraft();
   }
 }
+defineExpose({ selectHistory });
 function selectHistory(entry: SendHistoryEntry): void {
   historyDraft.value ??= snapshot();
   applyEntry(entry);

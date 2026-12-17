@@ -1,7 +1,7 @@
 import { computed, ref, watch } from "vue";
 import { MAX_FAVORITE_COMMANDS } from "./constants";
 import type { SendMode, SendHistoryEntry } from "./types";
-import { parseHexInput } from "./hex-format";
+import { commandBytes, favorites, orderCommands } from "./quick-commands";
 import {
   limitSendHistory,
   recordSendHistory,
@@ -43,30 +43,30 @@ export function useSerialDebugSend(deps: {
     { flush: "sync" },
   );
 
-  async function send(keepDraft = false): Promise<boolean> {
+  async function send(
+    keepDraft = false,
+    command?: SendHistoryEntry,
+  ): Promise<boolean> {
     if (!deps.canSend() || sending.value) return false;
-    const raw = sendInput.value;
+    if (command && (!command.mode || command.appendCrlf === null)) return false;
+    const raw = command?.text ?? sendInput.value;
     if (!raw) return false;
-    const mode = sendMode.value;
-    const appendCrlf = sendAppendCrlf.value;
-    const single = singleEnding.value;
+    const mode = command?.mode ?? sendMode.value;
+    const appendCrlf = command?.appendCrlf ?? sendAppendCrlf.value;
+    const single = command ? command.singleEnding : singleEnding.value;
     const draftRevision = sendDraftRevision;
     sending.value = true;
     sendError.value = null;
     try {
-      let bytes: Uint8Array;
-      if (mode === "hex") {
-        const r = parseHexInput(raw);
-        bytes = r.bytes;
-        if (bytes.length === 0) {
-          if (sendDraftRevision === draftRevision) {
-            sendError.value = { kind: "invalidHex" };
-          }
-          return false;
-        }
-      } else {
-        const withTail = raw + tail.value;
-        bytes = new TextEncoder().encode(withTail);
+      const bytes = commandBytes({
+        text: raw,
+        mode,
+        appendCrlf,
+        singleEnding: single,
+      });
+      if (!bytes.length) {
+        sendError.value = { kind: "invalidHex" };
+        return false;
       }
       await deps.write(bytes);
       sendHistory.value = recordSendHistory(
@@ -77,7 +77,7 @@ export function useSerialDebugSend(deps: {
         Date.now(),
         single,
       );
-      if (!keepDraft && sendDraftRevision === draftRevision)
+      if (!command && !keepDraft && sendDraftRevision === draftRevision)
         sendInput.value = "";
       return true;
     } catch (e) {
@@ -106,6 +106,10 @@ export function useSerialDebugSend(deps: {
       sendHistory.value.map((item) =>
         item === entry ? { ...item, favorite: !item.favorite } : item,
       ),
+    );
+    sendHistory.value = orderCommands(
+      sendHistory.value,
+      favorites(sendHistory.value),
     );
     return true;
   }

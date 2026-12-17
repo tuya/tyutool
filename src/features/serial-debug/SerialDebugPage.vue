@@ -10,8 +10,12 @@ import SerialDebugRxSelectionHexPopup from "./components/SerialDebugRxSelectionH
 import { ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import SerialDebugAux from "./components/SerialDebugAux.vue";
+import SerialDebugQuickCommands from "./components/SerialDebugQuickCommands.vue";
+const sendBar = ref<InstanceType<typeof SerialDebugSendBar>>();
 const { t } = useI18n();
 const s = useSerialDebugStore();
+const quick = ref(false);
+const secondary = ref<InstanceType<typeof SerialDebugAux>>();
 const aux = ref(false);
 const auxPort = ref("");
 const auxMounted = ref(false);
@@ -58,8 +62,19 @@ useSerialAutoSave(s);
       exportTitle="serial-debug-main"
       @clear="s.clear()"
     />
-    <SerialDebugAux v-if="auxMounted" v-show="aux" @status="auxPort = $event" />
-    <SerialDebugSendBar>
+    <SerialDebugAux
+      ref="secondary"
+      v-if="auxMounted"
+      v-show="aux"
+      @status="auxPort = $event"
+    />
+    <SerialDebugQuickCommands
+      v-show="quick"
+      @fill="sendBar?.selectHistory($event)"
+      :aux="secondary"
+      @collapse="quick = false"
+    />
+    <SerialDebugSendBar ref="sendBar">
       <div
         class="flex w-full flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--ty-border)] pt-1 text-xs text-[var(--ty-text-muted)]"
       >
@@ -70,7 +85,14 @@ useSerialAutoSave(s);
           >TX {{ s.txBytes }} B · {{ tx }} B/s</span
         >
         <button
-          class="ml-auto hover:underline"
+          class="ml-auto rounded border border-[var(--ty-border)] px-2 py-1 hover:bg-[var(--ty-surface-muted)]"
+          :aria-expanded="quick"
+          @click="quick = !quick"
+        >
+          {{ t("serialDebug.quick.title") }}
+        </button>
+        <button
+          class="hover:underline"
           :aria-pressed="s.hexView"
           @click="s.hexView = !s.hexView"
         >

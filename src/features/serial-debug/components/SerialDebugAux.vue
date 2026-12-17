@@ -18,7 +18,9 @@ const {
   open,
   close,
   send,
+  write,
 } = useSerialAux();
+defineExpose({ write, writing, busy, opened, port });
 const emit = defineEmits<{ status: [port: string] }>();
 watch(opened, (on) => emit("status", on ? port.value : ""));
 </script>

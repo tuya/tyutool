@@ -119,7 +119,7 @@ test("second port is isolated, repeat stops on editing and failed sends retain t
   await expect.poll(() => client.writes[0]?.port).toBe("COM8");
   const input = page.locator(".send-bar input[type=text]");
   await input.fill("PING");
-  await page.getByRole("button", { name: "Commands", exact: true }).click();
+  await page.getByRole("button", { name: "Send options", exact: true }).click();
   await page.locator(".send-bar input[type=number]").fill("150");
   await page.getByRole("button", { name: "Repeat send" }).click();
   await expect.poll(() => client.writes.length).toBeGreaterThanOrEqual(3);
@@ -167,4 +167,93 @@ test("firmware log resizing, expansion and restoration", async ({ page }) => {
   await expect.poll(width).toBeGreaterThan(resized);
   await page.getByRole("button", { name: "Restore layout" }).click();
   await expect.poll(width).toBe(resized);
+});
+
+test("quick commands preserve drafts and send exact bytes only to the selected port", async ({
+  page,
+}, testInfo) => {
+  const { writes, peers } = await connect(page);
+  const input = page.locator(".send-bar input[type=text]");
+  await input.fill("unsent");
+  await page.getByRole("button", { name: "Quick commands" }).click();
+  const panel = page.locator(".quick");
+  const dialog = panel.locator("dialog");
+  const add = async (name: string, text: string, hex = false) => {
+    await panel.getByRole("button", { name: /Add command/ }).click();
+    await dialog.getByLabel("Command name").fill(name);
+    await dialog.getByLabel("Group").fill("System");
+    await dialog.locator("textarea").fill(text);
+    if (hex) {
+      await dialog.locator("select").first().selectOption("hex");
+      await dialog.locator("input[type=checkbox]").check();
+    } else await dialog.locator("select").last().selectOption("LF");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).not.toBeVisible();
+  };
+  await add("Status", "AT");
+  await add("Frame", "55 AA", true);
+  const triggers = panel.locator(".trigger");
+  await triggers.first().click();
+  await expect
+    .poll(() => writes)
+    .toEqual([{ port: "COM7", bytes: [65, 84, 10] }]);
+  await expect(input).toHaveValue("unsent");
+  await panel.locator(".grip").last().dragTo(triggers.first());
+  await expect(triggers.first()).toHaveText("Frame");
+  await page.getByRole("button", { name: "Second port" }).click();
+  const aux = page.locator(".aux");
+  await aux.getByRole("button", { name: "Open" }).click();
+  await expect(aux.getByRole("button", { name: "Close" })).toBeVisible();
+  await aux.locator("input:not([type])").fill("pending");
+  await panel.getByLabel("Send to").selectOption({ index: 1 });
+  await triggers.first().click();
+  await expect(dialog).toContainText("COM8");
+  expect(writes).toHaveLength(1);
+  await dialog.getByRole("button", { name: "Send" }).click();
+  await expect
+    .poll(() => writes[1])
+    .toEqual({ port: "COM8", bytes: [85, 170] });
+  await expect(aux.locator("input:not([type])")).toHaveValue("pending");
+  await expect(triggers.first()).toHaveText("Frame");
+  await expect(input).toBeInViewport();
+  await page.screenshot({ path: testInfo.outputPath("quick.png") });
+  await triggers.first().click();
+  peers.get("COM8")!({ type: "serial_debug_disconnected", message: "lost" });
+  await expect(dialog).not.toBeVisible();
+  await page.getByRole("button", { name: "Collapse quick commands" }).click();
+  await page.getByRole("button", { name: "Quick commands" }).click();
+  await expect(triggers.first()).toBeDisabled();
+  expect(writes).toHaveLength(2);
+});
+
+test("quick commands reuse history favorites and validate copies before saving", async ({
+  page,
+}) => {
+  const { writes } = await connect(page);
+  const input = page.locator(".send-bar input[type=text]");
+  await input.fill("AT");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await page.locator(".history-wrap > button").click();
+  const history = page.locator(".history-dropdown");
+  await history.getByRole("button", { name: "Favorite", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Quick commands" }).click();
+  const panel = page.locator(".quick");
+  await panel.locator(".trigger").click({ button: "right" });
+  const dialog = panel.locator("dialog");
+  await dialog.getByRole("button", { name: "Copy as new" }).click();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await dialog.getByLabel("Group").fill("Network");
+  await dialog.getByLabel("Command data").fill("AT+NET");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await panel
+    .getByRole("combobox", { name: "Group", exact: true })
+    .selectOption("Network");
+  await expect(panel.locator(".trigger")).toHaveText("AT+NET");
+  await panel.locator(".trigger").click({ button: "right" });
+  await dialog.getByRole("button", { name: "Unfavorite" }).click();
+  await expect(panel.locator(".trigger")).toHaveText("AT");
+  expect(writes).toHaveLength(1);
 });
