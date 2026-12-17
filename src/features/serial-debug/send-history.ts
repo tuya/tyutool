@@ -61,6 +61,13 @@ export function parseSendHistory(raw: unknown): SendHistoryEntry[] {
         Number.isSafeInteger(rec.sendCount) && rec.sendCount >= 0
           ? rec.sendCount
           : 0,
+      ...(typeof rec.group === "string" && rec.group.trim()
+        ? { group: rec.group.trim().slice(0, 40) }
+        : {}),
+      ...(rec.confirmSend === true ? { confirmSend: true } : {}),
+      ...(Number.isSafeInteger(rec.quickOrder) && rec.quickOrder >= 0
+        ? { quickOrder: rec.quickOrder }
+        : {}),
       favorite: rec.favorite === true,
       name: typeof rec.name === "string" ? rec.name.trim().slice(0, 80) : "",
     };
@@ -98,6 +105,10 @@ export function recordSendHistory(
     entry.sendCount = previous.sendCount + 1;
     entry.favorite = previous.favorite;
     entry.name = previous.name;
+    if (previous.group) entry.group = previous.group;
+    if (previous.confirmSend) entry.confirmSend = true;
+    if (previous.quickOrder !== undefined)
+      entry.quickOrder = previous.quickOrder;
   }
   return limitSendHistory([
     entry,

@@ -85,6 +85,9 @@ export interface SendHistoryEntry {
   lastSentAt: number | null;
   sendCount: number;
   favorite: boolean;
+  group?: string;
+  confirmSend?: boolean;
+  quickOrder?: number;
   name: string;
 }
 export type HexBytesPerRow = 8 | 16 | 32;

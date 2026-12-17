@@ -176,15 +176,23 @@ export function useSerialAux() {
       error.value = t("serialDebug.send.invalidHex");
       return;
     }
+    if (await write(bytes, draft.value)) draft.value = "";
+  }
+  async function write(bytes: Uint8Array, label: string) {
+    if (!opened.value || busy.value || writing.value || !bytes.length)
+      return false;
+    const run = epoch;
     writing.value = true;
     error.value = "";
     try {
       if (ws) await ws.serialDebugSend(bytes);
       else await native("serial_aux_send", { bytes: Array.from(bytes) });
-      append("\nTX › " + draft.value + "\n");
-      draft.value = "";
+      if (run !== epoch) return false;
+      append("\nTX › " + label + "\n");
+      return true;
     } catch (e) {
       error.value = String(e);
+      return false;
     } finally {
       writing.value = false;
     }
@@ -212,5 +220,6 @@ export function useSerialAux() {
     open,
     close,
     send,
+    write,
   };
 }
