@@ -1,4 +1,4 @@
-import { expect, test } from "playwright/test";
+import { expect, test, type Page } from "playwright/test";
 import { openUi } from "./helpers/serial-log";
 test("project switch restores independent flash and serial settings across reload", async ({
   page,
@@ -293,4 +293,155 @@ test("Windows desktop preserves WSL paths across projects and verifies the resto
   await expect(start).toBeEnabled();
   await start.click();
   await expect.poll(async () => (await readState()).path).toBe(expected);
+});
+
+test.describe("serial project isolation", () => {
+  test.beforeEach(async ({ page }) => {
+    await openUi(page, "/serial-debug", "en", ["COM7", "COM8"]);
+    const dialog = page.locator("dialog.projects");
+    for (const name of ["Board B", "Board A"]) {
+      await page.locator(".project-switch").click();
+      await dialog.getByRole("button", { name: /Save as project/ }).click();
+      await dialog.locator("#project-name").fill(name);
+      await dialog.getByRole("button", { name: "Save and switch" }).click();
+      await expect(dialog).toBeHidden();
+      await page.evaluate(async (name) => {
+        const url = "/src/stores/serial-debug.ts";
+        const { useSerialDebugStore } = await import(url);
+        const s = useSerialDebugStore();
+        s.sendHistory = [1, 2].map((n) => ({
+          text: name + "-" + n,
+          mode: "ascii",
+          appendCrlf: false,
+          favorite: true,
+          sendCount: 0,
+          lastSentAt: null,
+          name: "",
+          group: name,
+          quickOrder: 2 - n,
+          confirmSend: true,
+        }));
+      }, name);
+    }
+  });
+
+  async function switchToB(page: Page) {
+    const dialog = page.locator("dialog.projects");
+    await page.locator(".project-switch").click();
+    await dialog.getByRole("searchbox").fill("Board B");
+    await dialog.getByRole("button", { name: "Switch project" }).click();
+    await expect(page.locator(".project-switch")).toHaveText("Board B");
+    await expect(dialog).toBeHidden();
+  }
+
+  for (const key of ["Escape", "ArrowUp"]) {
+    test(`${key} cannot restore another project's input`, async ({ page }) => {
+      const input = page.locator(".send-bar input[type=text]");
+      await input.fill("draft A");
+      await input.press("ArrowUp");
+      await expect(input).toHaveValue("Board A-1");
+      await switchToB(page);
+      await expect(input).toHaveValue("");
+      await input.press(key);
+      await expect(input).toHaveValue(key === "Escape" ? "" : "Board B-1");
+      await input.press("Escape");
+      await expect(input).toHaveValue("");
+      await expect(page.locator(".restore-draft")).toHaveCount(0);
+    });
+  }
+
+  test("a hidden second port loses its unsent draft on switch", async ({
+    page,
+  }) => {
+    const toggle = page.getByRole("button", { name: "Second port" });
+    const draft = page.locator(".aux input:not([type])");
+    await toggle.click();
+    await draft.fill("A-AUX");
+    await toggle.click();
+    await switchToB(page);
+    await toggle.click();
+    await expect(draft).toHaveValue("");
+  });
+
+  test("cancel and rename preserve the current project's pending drafts", async ({
+    page,
+  }) => {
+    const input = page.locator(".send-bar input[type=text]");
+    await input.fill("pending A");
+    await input.press("ArrowUp");
+    await page.getByRole("button", { name: "Second port" }).click();
+    const aux = page.locator(".aux input:not([type])");
+    await aux.fill("pending aux");
+    const trigger = page.locator(".project-switch");
+    const dialog = page.locator("dialog.projects");
+    await trigger.click();
+    await dialog.getByRole("searchbox").fill("Board B");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await trigger.click();
+    await dialog.getByRole("button", { name: "Edit project" }).click();
+    await dialog.locator("#project-name").fill("Renamed A");
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(trigger).toHaveText("Renamed A");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(aux).toHaveValue("pending aux");
+    await input.press("Escape");
+    await expect(input).toHaveValue("pending A");
+  });
+
+  test("switching off-page resets cached drafts, timer options and command groups", async ({
+    page,
+  }) => {
+    const input = page.locator(".send-bar input[type=text]");
+    await input.fill("old draft");
+    await input.press("ArrowUp");
+    await page.getByRole("button", { name: "Quick commands" }).click();
+    const commands = page.locator(".quick .trigger");
+    await expect(commands).toHaveText(["Board A-2", "Board A-1"]);
+    await page.getByRole("button", { name: "Send options" }).click();
+    await page.locator(".send-bar .timer-controls input").last().fill("8");
+    await page.getByRole("link", { name: "Toolbox" }).click();
+    await switchToB(page);
+    await page.getByRole("link", { name: "Serial debug" }).click();
+    await input.press("Escape");
+    await expect(input).toHaveValue("");
+    await expect(commands).toHaveText(["Board B-2", "Board B-1"]);
+    await page.getByRole("button", { name: "Send options" }).click();
+    await expect(
+      page.locator(".send-bar .timer-controls input").last(),
+    ).toHaveValue("0");
+    await page.reload();
+    await page.getByRole("button", { name: "Quick commands" }).click();
+    await expect(commands).toHaveText(["Board B-2", "Board B-1"]);
+    await page.getByRole("button", { name: "Edit command Board B-2" }).click();
+    const editor = page.locator(".quick dialog[open]");
+    await expect(editor.getByLabel("Group")).toHaveValue("Board B");
+    await expect(editor.getByRole("checkbox")).toBeChecked();
+  });
+
+  test("deleting the active project discards both drafts in Free mode", async ({
+    page,
+  }) => {
+    const input = page.locator(".send-bar input[type=text]");
+    await input.fill("A-only");
+    await input.press("ArrowUp");
+    await page.getByRole("button", { name: "Second port" }).click();
+    const aux = page.locator(".aux input:not([type])");
+    await aux.fill("A-aux");
+    await page.locator(".project-switch").click();
+    const dialog = page.locator("dialog.projects");
+    const remove = dialog.getByRole("button", {
+      name: "Delete project",
+      exact: true,
+    });
+    await remove.click();
+    await remove.click();
+    await expect(page.locator(".project-switch")).toHaveText("Free mode");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+    await input.press("Escape");
+    await expect(input).toHaveValue("");
+    await expect(aux).toHaveValue("");
+    await expect(page.locator(".restore-draft")).toHaveCount(0);
+  });
 });

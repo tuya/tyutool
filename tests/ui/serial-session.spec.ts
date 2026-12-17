@@ -411,3 +411,58 @@ for (const locale of ["zh-CN", "en"]) {
     });
   });
 }
+
+test("a running schedule blocks profile changes and does not resume after reconnect", async ({
+  page,
+}) => {
+  const { peers, writes } = await connect(page);
+  await page.getByLabel("Auto-reconnect").check();
+  await page.locator(".send-bar input[type=text]").fill("TEST");
+  await page.getByRole("button", { name: "Send options" }).click();
+  await page.locator(".send-bar .timer-controls input").first().fill("200");
+  await page.getByRole("button", { name: "Repeat send" }).click();
+  await expect.poll(() => writes.length).toBeGreaterThan(0);
+  await page.locator(".project-switch").click();
+  const dialog = page.locator("dialog.projects");
+  await expect(dialog.getByRole("alert")).toContainText("close open ports");
+  await dialog.getByRole("button", { name: /Save as project/ }).click();
+  await dialog.locator("#project-name").fill("Blocked");
+  await expect(
+    dialog.getByRole("button", { name: "Save and switch" }),
+  ).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  peers.get("COM7")!({ type: "serial_debug_disconnected", reason: "test" });
+  await expect(page.getByRole("button", { name: "Stop timer" })).toHaveCount(0);
+  const count = writes.length;
+  await expect(page.locator(".conn-status-text")).toHaveText("Connected", {
+    timeout: 6000,
+  });
+  await page.waitForTimeout(450);
+  expect(writes).toHaveLength(count);
+});
+
+test("a hidden second port alone blocks project changes until it closes", async ({
+  page,
+}) => {
+  const { peers } = await connect(page);
+  const second = page.getByRole("button", { name: /Second port/ });
+  await second.click();
+  const aux = page.locator(".aux");
+  await aux.getByRole("button", { name: "Open" }).click();
+  await expect(aux.getByRole("button", { name: "Close" })).toBeVisible();
+  await second.click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect.poll(() => Array.from(peers.keys())).toEqual(["COM8"]);
+  const trigger = page.locator(".project-switch");
+  const dialog = page.locator("dialog.projects");
+  await trigger.click();
+  await expect(dialog.getByRole("alert")).toContainText("close open ports");
+  await page.keyboard.press("Escape");
+  await second.click();
+  await aux.getByRole("button", { name: "Close" }).click();
+  await expect(aux.getByRole("button", { name: "Open" })).toBeEnabled();
+  await trigger.click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+});
