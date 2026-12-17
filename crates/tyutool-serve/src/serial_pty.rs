@@ -58,7 +58,9 @@ async fn device_output(ws: &mut Client, master: &AsyncFd<File>, bytes: &[u8]) ->
     Ok(())
 }
 
-async fn round_trip() -> Result<()> {
+async fn with_pty(
+    scenario: impl AsyncFnOnce(&mut Client, &AsyncFd<File>, &std::path::Path) -> Result<()>,
+) -> Result<()> {
     let pair = nix::pty::openpty(None, None)?;
     let port = nix::unistd::ttyname(&pair.slave)?;
     drop(pair.slave);
@@ -76,17 +78,22 @@ async fn round_trip() -> Result<()> {
         Ok::<_, std::io::Error>(())
     });
     let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{address}")).await?;
-    open(&mut ws, &port).await?;
+    scenario(&mut ws, &master, &port).await?;
+    ws.close(None).await?;
+    handler.await??;
+    Ok(())
+}
 
+async fn verify_send(ws: &mut Client, master: &AsyncFd<File>) -> Result<()> {
     let tx = [0x55_u8, 0xaa, 0, 255, 13, 10];
     send(
-        &mut ws,
+        ws,
         json!({"type":"serial_debug_send","request_id":"write","bytes":tx}),
     )
     .await?;
-    let echo = receive(&mut ws, "serial_debug_chunk").await?;
+    let echo = receive(ws, "serial_debug_chunk").await?;
     ensure!(echo["chunk"]["direction"] == "tx" && echo["chunk"]["bytes"] == json!(tx));
-    ensure!(receive(&mut ws, "serial_debug_sent").await?["request_id"] == "write");
+    ensure!(receive(ws, "serial_debug_sent").await?["request_id"] == "write");
     let mut wire = [0; 64];
     let mut len = 0;
     while len < tx.len() {
@@ -98,15 +105,22 @@ async fn round_trip() -> Result<()> {
     }
     ensure!(wire[..len] == tx, "PTY did not receive the exact command");
 
-    device_output(&mut ws, &master, b"ready\r\npartial").await?;
-    send(&mut ws, json!({"type":"serial_debug_close"})).await?;
-    receive(&mut ws, "serial_debug_closed").await?;
+    Ok(())
+}
+
+async fn round_trip(ws: &mut Client, master: &AsyncFd<File>, port: &std::path::Path) -> Result<()> {
+    open(ws, port).await?;
+
+    verify_send(ws, master).await?;
+    device_output(ws, master, b"ready\r\npartial").await?;
+    send(ws, json!({"type":"serial_debug_close"})).await?;
+    receive(ws, "serial_debug_closed").await?;
     send(
-        &mut ws,
+        ws,
         json!({"type":"serial_debug_session_read_page","start":0,"limit":10,"request_id":"page"}),
     )
     .await?;
-    let page = receive(&mut ws, "serial_debug_session_page").await?;
+    let page = receive(ws, "serial_debug_session_page").await?;
     ensure!(page["request_id"] == "page");
     let lines = page["page"]["items"]
         .as_array()
@@ -117,19 +131,63 @@ async fn round_trip() -> Result<()> {
     );
 
     send(
-        &mut ws,
+        ws,
         json!({"type":"serial_debug_send","request_id":"late","bytes":[1]}),
     )
     .await?;
-    ensure!(receive(&mut ws, "error").await?["request_id"] == "late");
-    open(&mut ws, &port).await?;
-    device_output(&mut ws, &master, b"reopened\n").await?;
-    ws.close(None).await?;
-    handler.await??;
+    ensure!(receive(ws, "error").await?["request_id"] == "late");
+    open(ws, port).await?;
+    device_output(ws, master, b"reopened\n").await?;
     Ok(())
 }
 
 #[tokio::test]
 async fn websocket_serial_round_trip() -> Result<()> {
-    tokio::time::timeout(Duration::from_secs(10), round_trip()).await?
+    tokio::time::timeout(Duration::from_secs(10), with_pty(round_trip)).await?
+}
+
+async fn sustained_traffic(
+    ws: &mut Client,
+    master: &AsyncFd<File>,
+    port: &std::path::Path,
+) -> Result<()> {
+    // Keep a single connection and archive across eight serial sessions.
+    // 8 x 256 x 16 KiB = 32 MiB. A different sequence on each line exposes
+    // missing, repeated and reordered data even when the length is correct.
+    let mut lines = 0;
+    for session in 1..=8 {
+        open(ws, port).await?;
+        verify_send(ws, master).await?;
+        lines += 1;
+        for block in 0..256 {
+            let mut bytes = Vec::with_capacity(16384);
+            for _ in 0..16 {
+                lines += 1;
+                writeln!(bytes, "{lines:0>1023}")?;
+            }
+            device_output(ws, master, &bytes)
+                .await
+                .with_context(|| format!("session {session}, block {block}"))?;
+        }
+        send(ws, json!({"type":"serial_debug_close"})).await?;
+        receive(ws, "serial_debug_closed").await?;
+        send(ws, json!({"type":"serial_debug_session_read_page","start":lines-1,"limit":1,"request_id":"tail"})).await?;
+        let page = receive(ws, "serial_debug_session_page").await?;
+        ensure!(
+            page["page"]["totalLines"] == lines,
+            "wrong archive length after session {session}"
+        );
+        ensure!(
+            page["page"]["items"][0]["text"] == format!("{lines:0>1023}"),
+            "wrong archive tail after session {session}"
+        );
+        println!("session {session}/8 complete, {lines} archived lines");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "scheduled Linux serial stability workflow"]
+async fn sustained_serial_sessions() -> Result<()> {
+    tokio::time::timeout(Duration::from_secs(300), with_pty(sustained_traffic)).await?
 }
