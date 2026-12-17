@@ -322,6 +322,7 @@
       "checking": "Checking segment {n}…",
       "unreadableSegments": "Cannot read segments {segments}. Select their files again.",
       "unreadable": "Cannot read segment {n}. Select its file again.",
+      "settingsChanged": "Flash settings changed. Review the firmware and addresses before retrying.",
       "changed": "Segment {n} changed. Flashing stopped. Select the file again and review its address.",
       "invalid": "Invalid address in segment {n}.",
       "empty": "Segment {n} is empty. Select another file.",

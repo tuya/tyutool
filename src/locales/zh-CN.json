@@ -322,6 +322,7 @@
       "checking": "正在检查第 {n} 段固件…",
       "unreadableSegments": "第 {segments} 段固件不可读，请重新选择文件。",
       "unreadable": "第 {n} 段固件不可读，请重新选择文件。",
+      "settingsChanged": "烧录配置已更改，请核对固件和地址后重试。",
       "changed": "第 {n} 段固件已更改，已停止烧录。请重新选择文件并核对地址。",
       "invalid": "第 {n} 段地址无效。",
       "empty": "第 {n} 段固件为空，请重新选择文件。",

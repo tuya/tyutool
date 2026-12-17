@@ -10,6 +10,7 @@ import {
   type SerialDebugTransport,
 } from "@/features/serial-debug/transport";
 
+vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 // Mock isTauriRuntime before any store import
@@ -868,6 +869,87 @@ describe("flash store", () => {
         vi.mocked(isTauriRuntime).mockReturnValue(false);
       }
     });
+
+    it.each([
+      "rebuilt",
+      "deleted",
+      "unchanged",
+      "unplugged",
+      "switched",
+      "edited",
+      "cancelled",
+    ] as const)(
+      "checks desktop firmware and port ownership after serial-debug yields (%s)",
+      async (scenario) => {
+        const { usePortManagerStore } = await import("@/stores/port-manager");
+        const pm = usePortManagerStore();
+        const store = useFlashStore();
+        store.selectedSerialPort = "COM7";
+        setFirmware(store, "/fw.bin");
+        let released = false;
+        await pm.acquire({
+          id: "serial-debug",
+          port: "COM7",
+          onReleaseRequest: async () => true,
+          onReleased: () => {
+            released = true;
+            if (scenario === "edited")
+              store.flashSegments[0].startAddr = "0x1000";
+            if (scenario === "cancelled") store.disconnect();
+            if (scenario === "switched") store.selectedSerialPort = "COM8";
+          },
+        });
+
+        const owners: (string | null)[] = [];
+        const core = await import("@tauri-apps/api/core");
+        const invoke = vi
+          .mocked(core.invoke)
+          .mockImplementation(async (cmd) => {
+            if (cmd !== "inspect_firmware") return;
+            owners.push(pm.currentOwner("COM7"));
+            if (released && scenario === "deleted") throw Error("missing");
+            if (released && scenario === "unplugged")
+              pm.notifyUnplugged("COM7");
+            const sha256 = released && scenario === "rebuilt" ? "new" : "hash";
+            return { size: 4096, sha256, espId: null };
+          });
+        vi.mocked(isTauriRuntime).mockReturnValue(true);
+        try {
+          await store.startOperation("flash");
+          const launches = invoke.mock.calls.filter(
+            ([cmd]) => cmd === "flash_run",
+          );
+          expect(launches).toHaveLength(scenario === "unchanged" ? 1 : 0);
+          if (scenario === "cancelled") {
+            expect(store.flashPhase).toBe("idle");
+            expect(pm.currentOwner("COM7")).toBeNull();
+            expect(store.connected).toBe(false);
+            return;
+          }
+          expect(owners).toEqual(["serial-debug", "flash"]);
+          if (scenario === "unchanged") {
+            expect(pm.currentOwner("COM7")).toBe("flash");
+            return;
+          }
+          expect(store.flashPhase).toBe("error");
+          expect(store.runningOp).toBeNull();
+          expect(store.connected).toBe(false);
+          expect(store.autoConnected).toBe(false);
+          expect(pm.currentOwner("COM7")).toBeNull();
+          if (scenario === "rebuilt" || scenario === "deleted") {
+            expect(store.flashSegments[0].inspection).toBeUndefined();
+            const key =
+              scenario === "deleted"
+                ? "flash.plan.unreadable"
+                : "flash.plan.changed";
+            expect(store.flashMessage).toBe(i18n.global.t(key, { n: 1 }));
+          }
+        } finally {
+          invoke.mockReset();
+          vi.mocked(isTauriRuntime).mockReturnValue(false);
+        }
+      },
+    );
 
     it("rejects any operation without serial port", async () => {
       const store = useFlashStore();
