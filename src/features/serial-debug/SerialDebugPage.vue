@@ -1,5 +1,6 @@
 <script setup lang="ts">
 defineOptions({ name: "SerialDebugPage" });
+import { useProjectsStore } from "@/stores/projects";
 import { useSerialDebugStore } from "@/stores/serial-debug";
 import { useSerialAutoSave } from "./useSerialAutoSave";
 import SerialDebugConnectionBar from "./components/SerialDebugConnectionBar.vue";
@@ -16,6 +17,7 @@ const schedule = useSendSchedule();
 const sendBar = ref<InstanceType<typeof SerialDebugSendBar>>();
 const { t } = useI18n();
 const s = useSerialDebugStore();
+const projects = useProjectsStore();
 const quick = ref(false);
 const secondary = ref<InstanceType<typeof SerialDebugAux>>();
 const aux = ref(false);
@@ -64,13 +66,17 @@ useSerialAutoSave(s);
       exportTitle="serial-debug-main"
       @clear="s.clear()"
     />
+    <!-- Keep the log viewer alive, but discard local drafts and history snapshots
+         when the active profile changes, including while this page is cached. -->
     <SerialDebugAux
+      :key="`aux:${projects.library.active ?? ''}`"
       ref="secondary"
       v-if="auxMounted"
       v-show="aux"
       @status="auxPort = $event"
     />
     <div
+      :key="`send:${projects.library.active ?? ''}`"
       class="min-w-0 rounded-xl border border-[var(--ty-border)] bg-[var(--ty-surface)]"
     >
       <SerialDebugQuickCommands
