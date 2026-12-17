@@ -87,6 +87,18 @@ struct AllocatorState {
     /// Windows it denies other writers (Excel/WPS can only open read-only)
     /// while readers keep working. `None` for plain (validation) loads.
     lock_handle: Option<std::fs::File>,
+    // A locked session must never fall back to plain-load semantics. Once
+    // exclusivity is lost another writer may have changed the workbook.
+    requires_lock: bool,
+}
+
+impl AllocatorState {
+    fn ensure_writable(&self) -> Result<(), String> {
+        if self.requires_lock && self.lock_handle.is_none() {
+            return Err("Excel write lock lost. Close other writers and restart the batch.".into());
+        }
+        Ok(())
+    }
 }
 
 #[cfg(windows)]
@@ -132,6 +144,8 @@ fn retry_briefly<T, E>(mut op: impl FnMut() -> Result<T, E>) -> Result<T, E> {
 
 pub struct ExcelRowAllocator {
     state: Mutex<AllocatorState>,
+    #[cfg(test)]
+    after_lookup: Option<fn(&Self)>,
 }
 
 impl ExcelRowAllocator {
@@ -308,12 +322,15 @@ impl ExcelRowAllocator {
         }
 
         Ok(Self {
+            #[cfg(test)]
+            after_lookup: None,
             state: Mutex::new(AllocatorState {
                 path: path.to_owned(),
                 header,
                 header_raw: header_strings,
                 rows,
                 backed_up: false,
+                requires_lock: lock_handle.is_some(),
                 lock_handle,
             }),
         })
@@ -352,8 +369,16 @@ impl ExcelRowAllocator {
         }
     }
 
+    pub(crate) fn ensure_writable(&self) -> Result<(), String> {
+        self.state
+            .lock()
+            .map_err(|e| e.to_string())?
+            .ensure_writable()
+    }
+
     pub fn allocate_row(&self) -> Result<ExcelRow, String> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().map_err(|e| e.to_string())?;
+        state.ensure_writable()?;
         for (idx, row) in state.rows.iter_mut().enumerate() {
             if row.status == RowStatus::Available && row.valid {
                 row.status = RowStatus::MacRead;
@@ -383,17 +408,22 @@ impl ExcelRowAllocator {
     /// 绑定 MAC 并标记 Done,避免同一码再被分配给其他设备。
     /// 已被占用(MacRead 及之后任意状态)的行不受影响——只认领尚未发出的码。
     pub fn confirm_existing_uuid(&self, uuid: &str, mac: &str) -> Result<(), String> {
-        let row_idx = {
-            let state = self.state.lock().unwrap();
-            state
-                .rows
-                .iter()
-                .position(|r| r.uuid == uuid && r.status == RowStatus::Available)
+        // Keep the mutex through persistence: another port must not reserve
+        // this UUID between the availability check and the Done transition.
+        let mut state = self.state.lock().map_err(|e| e.to_string())?;
+        state.ensure_writable()?;
+        let Some(idx) = state
+            .rows
+            .iter()
+            .position(|r| r.uuid == uuid && r.status == RowStatus::Available)
+        else {
+            return Ok(());
         };
-        match row_idx {
-            None => Ok(()), // 码不在本表或已占用,无需处理
-            Some(idx) => self.update_row_state(idx, mac, RowStatus::Done, None, None),
+        #[cfg(test)]
+        if let Some(probe) = self.after_lookup {
+            probe(self);
         }
+        Self::persist_row(&mut state, idx, mac, RowStatus::Done, None, None)
     }
 
     /// 更新行状态并写入磁盘。每个关键步骤完成后调用一次。
@@ -406,13 +436,24 @@ impl ExcelRowAllocator {
         step_name: Option<&str>,
         error: Option<&str>,
     ) -> Result<(), String> {
+        let mut state = self.state.lock().map_err(|e| e.to_string())?;
+        state.ensure_writable()?;
+        Self::persist_row(&mut state, row_idx, mac, status, step_name, error)
+    }
+
+    fn persist_row(
+        state: &mut AllocatorState,
+        row_idx: usize,
+        mac: &str,
+        status: RowStatus,
+        step_name: Option<&str>,
+        error: Option<&str>,
+    ) -> Result<(), String> {
         log::info!(
             "[batch-auth] excel-update  row={row_idx} mac={mac} status={status:?} step={} error={}",
             step_name.unwrap_or("-"),
             error.unwrap_or("-"),
         );
-        let mut state = self.state.lock().unwrap();
-
         if !state.backed_up {
             let bak = state.path.with_extension("xlsx.bak");
             if !bak.exists() {
@@ -432,7 +473,7 @@ impl ExcelRowAllocator {
             }
             row.last_error = error.map(|e| e.to_string());
         }
-        save_workbook(&mut state)
+        save_workbook(state)
     }
 }
 
@@ -609,38 +650,49 @@ fn save_workbook(state: &mut AllocatorState) -> Result<(), String> {
         }
     }
 
+    commit_workbook(
+        state,
+        &tmp,
+        |from, to| retry_briefly(|| std::fs::rename(from, to)),
+        |path| retry_briefly(|| open_lock_handle_io(path)),
+    )
+}
+
+fn commit_workbook(
+    state: &mut AllocatorState,
+    tmp: &Path,
+    rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+    reopen: impl FnOnce(&Path) -> std::io::Result<std::fs::File>,
+) -> Result<(), String> {
     // The lock handle must not be held across the rename: even when the
     // replace succeeds, the old handle would keep protecting the unlinked
     // pre-save file instead of the new one. Drop, rename, reacquire.
     let had_lock = state.lock_handle.take().is_some();
 
-    let renamed = retry_briefly(|| std::fs::rename(&tmp, &state.path));
+    let renamed = rename(tmp, &state.path);
 
-    // Reacquire regardless of the rename outcome so the remaining rows stay
-    // protected for the rest of the batch. A miss self-heals on the next
-    // save (take() on None is a no-op, reopen is retried here again).
+    if renamed.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    // Reopen even on a failed rename. Never resume with a stale workbook if
+    // that fails: ensure_writable rejects further calls until a fresh load.
     if had_lock {
-        match retry_briefly(|| open_lock_handle_io(&state.path)) {
+        match reopen(&state.path) {
             Ok(f) => state.lock_handle = Some(f),
             Err(e) => {
-                log::error!("[batch-auth] excel re-lock failed after save: {e}");
-                if renamed.is_ok() {
-                    return Err(format!(
-                        "Excel saved, but re-locking it failed (close the program using the file): {e}"
-                    ));
-                }
+                let outcome = match renamed {
+                    Ok(()) => "Excel saved".to_string(),
+                    Err(err) => format!("Failed to commit Excel: {err}"),
+                };
+                return Err(format!("{outcome}, but re-locking failed: {e}. Close other writers and restart the batch."));
             }
         }
     }
-
-    renamed.map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("Failed to commit Excel: {e}")
-    })
+    renamed.map_err(|e| format!("Failed to commit Excel: {e}"))
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// Write a minimal .xlsx with the given headers + string data rows.
@@ -1043,7 +1095,7 @@ mod tests {
         assert_eq!(reloaded.stats().used, 1);
     }
 
-    fn lock_fixture(dir: &tempfile::TempDir) -> std::path::PathBuf {
+    pub(crate) fn lock_fixture(dir: &tempfile::TempDir) -> std::path::PathBuf {
         let path = dir.path().join("auth.xlsx");
         write_xlsx(
             &path,
@@ -1051,6 +1103,123 @@ mod tests {
             &[row(&[&vu("uuid-a"), &vk("key-a")])],
         );
         path
+    }
+
+    #[test]
+    fn claim_excludes_a_competing_allocation_until_commit() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let path = lock_fixture(&dir);
+        let mut alloc = ExcelRowAllocator::load_locked(&path)?;
+        // Force the competing slot into the lookup/update gap if one exists.
+        alloc.after_lookup = Some(|allocator| {
+            if allocator.state.try_lock().is_ok() {
+                assert!(
+                    allocator.allocate_row().is_err(),
+                    "another slot reserved the same UUID"
+                );
+            }
+        });
+        alloc.confirm_existing_uuid(&vu("uuid-a"), "AA:AA")?;
+        assert!(alloc.allocate_row().is_err());
+        drop(alloc);
+        let saved = ExcelRowAllocator::load(&path)?;
+        assert_eq!(saved.stats().used, 1);
+        assert_eq!(saved.find_by_mac("AA:AA").map(|r| r.1), Some(vu("uuid-a")));
+        Ok(())
+    }
+
+    #[test]
+    fn competing_ports_cannot_overwrite_a_reserved_row() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let path = lock_fixture(&dir);
+        let alloc = ExcelRowAllocator::load_locked(&path)?;
+        let reserved = alloc.allocate_row()?;
+        std::thread::scope(|scope| {
+            let claim = scope.spawn(|| alloc.confirm_existing_uuid(&reserved.uuid, "AA:AA"));
+            alloc.update_row_state(
+                reserved.row_idx,
+                "BB:BB",
+                RowStatus::MacRead,
+                Some("mac_read"),
+                None,
+            )?;
+            claim
+                .join()
+                .map_err(|_| "claim thread failed".to_string())?
+        })?;
+        drop(alloc);
+        let saved = ExcelRowAllocator::load_locked(&path)?;
+        assert_eq!(saved.stats().in_progress, 1);
+        assert_eq!(saved.find_by_mac("BB:BB").map(|r| r.1), Some(reserved.uuid));
+        assert!(saved.find_by_mac("AA:AA").is_none());
+        assert!(saved.allocate_row().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn rename_failure_preserves_original_and_relocks_it() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let path = lock_fixture(&dir);
+        let alloc = ExcelRowAllocator::load_locked(&path)?;
+        let tmp = path.with_extension("xlsx.tmp");
+        std::fs::write(&tmp, b"uncommitted").map_err(|e| e.to_string())?;
+        {
+            let mut state = alloc.state.lock().map_err(|e| e.to_string())?;
+            let result = commit_workbook(
+                &mut state,
+                &tmp,
+                |_, _| Err(std::io::ErrorKind::PermissionDenied.into()),
+                open_lock_handle_io,
+            );
+            assert!(result.is_err());
+            assert!(state.lock_handle.is_some());
+        }
+        assert!(!tmp.exists());
+        assert_eq!(ExcelRowAllocator::load(&path)?.stats().remaining, 1);
+        alloc.confirm_existing_uuid(&vu("uuid-a"), "AA:AA")?;
+        assert_eq!(ExcelRowAllocator::load(&path)?.stats().used, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn lost_lock_blocks_stale_writes_after_either_rename_outcome() -> Result<(), String> {
+        for replace in [true, false] {
+            let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+            let path = lock_fixture(&dir);
+            let alloc = ExcelRowAllocator::load_locked(&path)?;
+            let tmp = path.with_extension("xlsx.tmp");
+            write_xlsx(
+                &tmp,
+                &["UUID", "AUTHKEY"],
+                &[row(&[&vu("replacement"), &vk("other")])],
+            );
+            {
+                let mut state = alloc.state.lock().map_err(|e| e.to_string())?;
+                let result = commit_workbook(
+                    &mut state,
+                    &tmp,
+                    |from, to| {
+                        if replace {
+                            std::fs::rename(from, to)
+                        } else {
+                            Err(std::io::ErrorKind::PermissionDenied.into())
+                        }
+                    },
+                    |_| Err(std::io::ErrorKind::PermissionDenied.into()),
+                );
+                assert!(result.is_err());
+            }
+            assert!(!tmp.exists());
+            assert!(alloc.allocate_row().is_err(), "allocation after lock loss");
+            assert!(alloc
+                .update_row_state(0, "AA:AA", RowStatus::AuthWritten, None, None)
+                .is_err());
+            assert!(alloc.confirm_existing_uuid(&vu("uuid-a"), "AA:AA").is_err());
+            let fresh = ExcelRowAllocator::load_locked(&path)?;
+            let expected = if replace { "replacement" } else { "uuid-a" };
+            assert_eq!(fresh.allocate_row()?.uuid, vu(expected));
+        }
+        Ok(())
     }
 
     #[cfg(windows)]

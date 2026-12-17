@@ -89,6 +89,12 @@ pub fn run_batch_slot(
     // panics) has to decrement the session count. Flash-only batches
     // never incremented it, so they get no guard.
     let _session_guard = allocator.is_some().then(|| SlotSessionGuard(session));
+    if let Some(alloc) = &allocator {
+        if let Err(e) = alloc.ensure_writable() {
+            emit(serde_json::json!({"port": port, "step": "failed", "error": e, "excelError": e}));
+            return;
+        }
+    }
     let command_prefix = if config.authorize_enabled {
         match crate::normalize_auth_command_prefix(&config.command_prefix) {
             Ok(prefix) => prefix,
@@ -317,6 +323,14 @@ pub fn run_batch_slot(
         }
         // InsufficientCodes — no row was allocated, nothing to write
         Ok(crate::BatchAuthSlotResult::InsufficientCodes { mac }) => {
+            // A peer may have lost the workbook lock during the device probe.
+            // The allocation callback maps both failures to None.
+            if let Err(e) = allocator.ensure_writable() {
+                emit(
+                    serde_json::json!({"port": port, "step": "failed", "mac": mac, "error": e, "excelError": e}),
+                );
+                return;
+            }
             log::info!("[batch-auth] slot no-code  port={port} mac={mac}");
             emit(serde_json::json!({ "port": port, "step": "no_code", "mac": mac }));
         }
@@ -427,6 +441,43 @@ mod tests {
             seen.lock().unwrap().is_empty(),
             "a flash-only slot with no firmware has nothing to report"
         );
+    }
+
+    #[test]
+    fn stale_allocator_fails_before_device_io_and_releases_session() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let path = batch_auth::tests::lock_fixture(&dir);
+        let allocator = Arc::new(batch_auth::ExcelRowAllocator::load_locked(&path)?);
+        allocator.release_lock();
+        let session = Arc::new(StdMutex::new(AllocatorSession {
+            alloc: Some(allocator.clone()),
+            active: 1,
+        }));
+        let config = serde_json::from_value(serde_json::json!({
+            "chipId":"T5AI", "baudRate":921600,"authBaudRate":115200,
+            "excelPath":path,"conflictPolicy":"skip"
+        }))
+        .map_err(|e| e.to_string())?;
+        let events = std::cell::RefCell::new(Vec::new());
+        run_batch_slot(
+            "COM_TEST".into(),
+            config,
+            Arc::new(AtomicBool::new(false)),
+            Some(allocator),
+            session.clone(),
+            None,
+            crate::ConflictPolicy::Skip,
+            crate::AuthStorage::Kv,
+            &|event| events.borrow_mut().push(event),
+        );
+        let events = events.into_inner();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["step"], "failed");
+        assert!(events[0]["excelError"].is_string());
+        let state = session.lock().map_err(|e| e.to_string())?;
+        assert_eq!(state.active, 0);
+        assert!(state.alloc.is_none());
+        Ok(())
     }
 
     #[test]
