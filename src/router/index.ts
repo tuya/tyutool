@@ -45,6 +45,13 @@ export const router = createRouter({
       meta: { titleKey: "app.nav.toolbox", layout: "default" },
     },
     {
+      path: "/toolbox/serial-devices",
+      name: "serial-devices",
+      component: () =>
+        import("@/features/serial-devices/SerialDevicesPage.vue"),
+      meta: { titleKey: "toolbox.devices.name", layout: "default" },
+    },
+    {
       path: "/toolbox/batch-flash-auth",
       name: "batch-flash-auth",
       component: () =>

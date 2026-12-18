@@ -1,3 +1,5 @@
+import { useSerialDevicesStore } from "@/stores/serial-devices";
+import { serialPortDiscovery } from "@/features/serial-port-indicators/discovery";
 import { computed, nextTick, ref, watch } from "vue";
 import { i18n } from "@/i18n";
 import {
@@ -652,6 +654,7 @@ export const useFlashStore = defineStore("flash", () => {
     const { invoke } = await import("@tauri-apps/api/core");
     // Serial debug can take time to flush and close. Recheck after the
     // handoff, then dispatch without another await.
+    if (needsDeviceScan()) await verifyDevice(kind);
     if (plan) {
       const error = await checkDesktopFirmware(plan);
       if (runningOp.value !== kind) return;
@@ -660,6 +663,7 @@ export const useFlashStore = defineStore("flash", () => {
         throw new Error(t("flash.plan.settingsChanged"));
       if (
         !connected.value ||
+        projectPortMissing.value ||
         selectedSerialPort.value.trim() !== port ||
         usePortManagerStore().currentOwner(port) !== "flash"
       ) {
@@ -670,7 +674,26 @@ export const useFlashStore = defineStore("flash", () => {
     await invoke("flash_run", { job });
   }
 
+  function needsDeviceScan() {
+    return (
+      projectMode.value &&
+      devices.bindings.flash &&
+      selectedSerialPort.value !== "auto"
+    );
+  }
+  async function verifyDevice(kind: OpKind) {
+    const selected = selectedSerialPort.value;
+    serialPortDiscovery.invalidate();
+    await serialPortDiscovery.listPorts();
+    if (
+      runningOp.value !== kind ||
+      selectedSerialPort.value !== selected ||
+      devices.mismatch("flash", selected)
+    )
+      throw Error(t("devices.mismatch"));
+  }
   async function startOperationWs(kind: OpKind): Promise<void> {
+    if (needsDeviceScan()) await verifyDevice(kind);
     const job = buildFlashJob(kind);
 
     // For flash mode, send all File objects; server decodes and uses temp paths
@@ -742,14 +765,17 @@ export const useFlashStore = defineStore("flash", () => {
     appendLog(t("flash.err.withMsg", { msg: message }));
   }
 
+  const devices = useSerialDevicesStore();
   const projectPortMissing = computed(
     () =>
       projectMode.value &&
       !!selectedSerialPort.value &&
-      !isPortFreeChipId(selectedChipId.value) &&
-      !serialPortOptions.value.some(
-        (p) => p.value === selectedSerialPort.value,
-      ),
+      selectedSerialPort.value !== "auto" &&
+      (devices.mismatch("flash", selectedSerialPort.value) ||
+        (!isPortFreeChipId(selectedChipId.value) &&
+          !serialPortOptions.value.some(
+            (p) => p.value === selectedSerialPort.value,
+          ))),
   );
 
   async function startOperation(kind: OpKind): Promise<void> {

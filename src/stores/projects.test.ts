@@ -4,6 +4,7 @@ import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import { createPinia, setActivePinia, disposePinia } from "pinia";
 import { nextTick } from "vue";
 import { useProjectsStore } from "./projects";
+import { useSerialDevicesStore } from "./serial-devices";
 import { useFlashStore } from "./flash";
 import { useSerialDebugStore } from "./serial-debug";
 import { usePortManagerStore } from "./port-manager";
@@ -210,4 +211,33 @@ it("moves every relative image, keeps external paths and checksums, and can unli
     ),
   ).toEqual(paths);
   expect(store.current?.afterFlash).toBeUndefined();
+});
+
+it("tracks local USB interfaces without exporting them or silently adopting a replacement", async () => {
+  const projects = useProjectsStore(),
+    devices = useSerialDevicesStore(),
+    flash = useFlashStore();
+  await projects.initialize();
+  const usb = { usbVid: 0x1a86, usbPid: 0x55d2, usbSerial: "BENCH-001" };
+  const scan = (serial: string, port: string) =>
+    devices.scan([
+      { ...usb, path: "COM1", usbInterface: 0, usbSerial: serial },
+      { ...usb, path: port, usbInterface: 2 },
+    ]);
+  scan(usb.usbSerial, "COM2");
+  flash.selectedSerialPort = "COM1";
+  await projects.create("Bench", "", {
+    afterFlash: { port: "COM2", baud: null, navigate: true },
+  });
+  expect(exportProject(projects.current!)).not.toContain(usb.usbSerial);
+  scan("replacement", "COM5");
+  await nextTick();
+  expect(projects.current?.afterFlash?.port).toBe("COM5");
+  expect(devices.mismatch("flash", "COM1")).toBe(true);
+  await projects.create("Copy", "");
+  expect(devices.mismatch("flash", "COM1")).toBe(true);
+  projects.selectPort("flash", "COM1");
+  expect(devices.mismatch("flash", "COM1")).toBe(false);
+  scan(usb.usbSerial, "COM2");
+  expect(devices.mismatch("flash", "COM1")).toBe(true);
 });
