@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useSerialDevicesStore } from "@/stores/serial-devices";
+import { useProjectsStore } from "@/stores/projects";
+
 import {
   computed,
   onActivated,
@@ -13,7 +16,6 @@ import { useI18n } from "vue-i18n";
 import { faCircleNotch } from "@fortawesome/free-solid-svg-icons";
 import { useSerialDebugStore } from "@/stores/serial-debug";
 import {
-  formatSerialPortLabel,
   type TauriSerialPortRow,
   tuyaDualSerialHoverTooltip,
 } from "@/utils/serial-port-label";
@@ -32,6 +34,8 @@ import TyBaudRateInput from "@/components/TyBaudRateInput.vue";
 import TyConnectionBar from "@/components/TyConnectionBar.vue";
 import SerialDebugSettingsModal from "./SerialDebugSettingsModal.vue";
 
+const devices = useSerialDevicesStore();
+const projects = useProjectsStore();
 const s = useSerialDebugStore();
 const flashStore = useFlashStore();
 const { t } = useI18n();
@@ -98,12 +102,17 @@ const serialPortOptions = computed(() => {
   return allKnownPortRows.value.map((row) => ({
     value: row.path,
     label: availablePortRows.value.some((p) => p.path === row.path)
-      ? formatSerialPortLabel(row, t)
+      ? devices.label(row, t)
       : `${row.path} — ${t("serialDebug.conn.portUnavailable")}`,
     disabled: !availablePortRows.value.some((p) => p.path === row.path),
-    optionTooltip:
-      tuyaDualSerialHoverTooltip(row.usbVid, row.usbPid, row.usbInterface, t) ??
-      undefined,
+    optionTooltip: devices.marks.get(devices.markId(row))?.role
+      ? undefined
+      : (tuyaDualSerialHoverTooltip(
+          row.usbVid,
+          row.usbPid,
+          row.usbInterface,
+          t,
+        ) ?? undefined),
   }));
 });
 const portsLoading = ref(false);
@@ -139,10 +148,15 @@ const rebootControlPortLabel = computed(
 const rebootControlPortOptions = computed(() =>
   allKnownPortRows.value.map((row) => ({
     value: row.path,
-    label: formatSerialPortLabel(row, t),
-    optionTooltip:
-      tuyaDualSerialHoverTooltip(row.usbVid, row.usbPid, row.usbInterface, t) ??
-      undefined,
+    label: devices.label(row, t),
+    optionTooltip: devices.marks.get(devices.markId(row))?.role
+      ? undefined
+      : (tuyaDualSerialHoverTooltip(
+          row.usbVid,
+          row.usbPid,
+          row.usbInterface,
+          t,
+        ) ?? undefined),
   })),
 );
 
@@ -169,15 +183,18 @@ const selectedBaudRate = computed({
 const portFeedback = computed(() =>
   portsError.value
     ? t("serialDebug.conn.portsFailed", { msg: portsError.value })
-    : s.port && !selectedPortAvailable.value
-      ? t("serialDebug.conn.rememberedUnavailable", { port: s.port })
-      : "",
+    : devices.mismatch("debug", s.port)
+      ? t("devices.mismatch")
+      : s.port && !selectedPortAvailable.value
+        ? t("serialDebug.conn.rememberedUnavailable", { port: s.port })
+        : "",
 );
 const canOpen = computed(
   () =>
     !s.opening &&
     !portsLoading.value &&
     !portsError.value &&
+    !devices.mismatch("debug", s.port) &&
     selectedPortAvailable.value &&
     baudRateValid.value &&
     selectedBaudRate.value > 0,
@@ -386,7 +403,8 @@ onDeactivated(() => {
       <div class="flex min-w-0 items-center gap-1.5">
         <TySelect
           id="sd-port"
-          v-model="s.port"
+          :model-value="s.port"
+          @update:model-value="projects.selectPort('debug', $event)"
           :options="serialPortOptions"
           :aria-label="t('serialDebug.conn.port')"
           :aria-describedby="portFeedback ? 'sd-port-feedback' : undefined"

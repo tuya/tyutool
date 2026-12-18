@@ -1,3 +1,5 @@
+import { serialPortDiscovery } from "@/features/serial-port-indicators/discovery";
+import { useSerialDevicesStore } from "@/stores/serial-devices";
 import {
   SD_WORKSPACE_VERSION,
   loadSerialDebugWorkspace,
@@ -169,6 +171,7 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
   const opening = ref(false);
   const port = ref("");
   const flashStore = useFlashStore();
+  const devices = useSerialDevicesStore();
   // null = follow flash chip default; number = user's explicit choice (persisted).
   const baudRateUserOverride = ref<number | null>(null);
   const _baudRateInternal = ref<number>(
@@ -1249,6 +1252,10 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
 
   async function openPort(): Promise<void> {
     if (open.value || opening.value) return;
+    if (devices.mismatch("debug", port.value)) {
+      void appendSysLine(t("devices.mismatch"));
+      return;
+    }
     if (!port.value.trim() || currentBaud() <= 0) {
       void appendSysLine(t("serialDebug.err.invalidConfig"));
       return;
@@ -1344,6 +1351,12 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
         handleChunksDropped(droppedBytes, archivedBefore ?? UNARCHIVED);
       }) ?? null;
     try {
+      if (devices.bindings.debug) {
+        serialPortDiscovery.invalidate();
+        await serialPortDiscovery.listPorts();
+        if (port.value !== target || devices.mismatch("debug", target))
+          throw new Error(t("devices.mismatch"));
+      }
       await transport.open(cfg);
       retryPort.value = "";
       open.value = true;

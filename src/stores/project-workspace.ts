@@ -1,3 +1,4 @@
+import type { Bindings } from "@/features/serial-devices/identity";
 import {
   isProjectPath,
   relativeFirmware,
@@ -23,6 +24,7 @@ export interface ProjectOptions {
 }
 
 export interface Project extends ProjectOptions {
+  devices?: Bindings;
   id: string;
   name: string;
   note: string;
@@ -168,6 +170,13 @@ function parseProject(value: unknown, portable = false): Project {
       };
     }
   }
+  const devices: Bindings = {};
+  if (!portable && p.devices && typeof p.devices === "object") {
+    for (const slot of ["flash", "debug", "afterFlash"] as const) {
+      const id = (p.devices as Bindings)[slot];
+      if (typeof id === "string" && id) devices[slot] = id;
+    }
+  }
   const id = portable ? crypto.randomUUID() : p.id;
   if (typeof id !== "string" || !id) throw Error("invalid id");
   return {
@@ -177,6 +186,7 @@ function parseProject(value: unknown, portable = false): Project {
     usedAt: !portable && typeof p.usedAt === "number" ? p.usedAt : 0,
     ...projectSettings({ flash, serial }),
     ...options,
+    devices,
   };
 }
 export function importProject(raw: string) {

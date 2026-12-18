@@ -8,7 +8,7 @@ export async function remountSettings(page: Page) {
     const { router } = await import(url);
     await router.push("/toolbox");
   });
-  await expect(page.locator(".tool-card")).toBeVisible();
+  await expect(page.locator('[data-tool-id="batch-flash-auth"]')).toBeVisible();
   await expect(
     page.locator(".ty-route-enter-active,.ty-route-leave-active"),
   ).toHaveCount(0);

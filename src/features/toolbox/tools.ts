@@ -1,4 +1,4 @@
-export type ToolboxToolIcon = "batch-flash-auth";
+export type ToolboxToolIcon = "batch-flash-auth" | "serial-devices";
 
 export type ToolboxToolDef = {
   id: string;
@@ -15,5 +15,12 @@ export const TOOLBOX_TOOLS: ToolboxToolDef[] = [
     nameKey: "toolbox.batchFlashAuth.name",
     descKey: "toolbox.batchFlashAuth.desc",
     icon: "batch-flash-auth",
+  },
+  {
+    id: "serial-devices",
+    to: "/toolbox/serial-devices",
+    nameKey: "toolbox.devices.name",
+    descKey: "toolbox.devices.desc",
+    icon: "serial-devices",
   },
 ];

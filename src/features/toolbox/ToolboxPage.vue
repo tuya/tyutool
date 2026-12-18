@@ -1,5 +1,6 @@
 <!-- src/features/toolbox/ToolboxPage.vue -->
 <script setup lang="ts">
+import TySerialPortIcon from "@/components/icons/TySerialPortIcon.vue";
 import TyPageHeader from "@/components/TyPageHeader.vue";
 import { computed, unref } from "vue";
 import { useI18n } from "vue-i18n";
@@ -46,6 +47,7 @@ const tools = computed(() =>
             v-if="tool.icon === 'batch-flash-auth'"
             class="size-6 text-[var(--ty-primary)]"
           />
+          <TySerialPortIcon v-else class="size-6" />
         </div>
         <div class="min-w-0 flex-1">
           <div class="flex min-w-0 items-center gap-2">

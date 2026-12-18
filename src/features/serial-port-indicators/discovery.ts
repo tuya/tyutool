@@ -1,3 +1,5 @@
+import { getActivePinia } from "pinia";
+import { useSerialDevicesStore } from "@/stores/serial-devices";
 import { isTauriRuntime } from "@/runtime";
 import { wsTransport } from "@/transport/ws-transport";
 import type { TauriSerialPortRow } from "@/utils/serial-port-label";
@@ -7,6 +9,7 @@ export const DEVICE_EVENT_REFRESH_WINDOW_MS = 1000;
 
 type Unlisten = () => void;
 type DiscoveryDeps = {
+  observed?: (ports: TauriSerialPortRow[]) => void;
   enumerate: () => Promise<TauriSerialPortRow[]>;
   listen: (changed: () => void) => Promise<Unlisten>;
 };
@@ -57,9 +60,11 @@ export function createSerialPortDiscovery(
           rows = await deps.enumerate();
         } catch (error) {
           if (startedGeneration !== generation) continue;
+          deps.observed?.([]);
           throw error;
         }
         if (startedGeneration !== generation) continue;
+        deps.observed?.(rows);
         cached = rows;
         completedAt = performance.now();
         return rows;
@@ -92,6 +97,9 @@ export function createSerialPortDiscovery(
 }
 
 export const serialPortDiscovery = createSerialPortDiscovery({
+  observed(rows) {
+    if (getActivePinia()) useSerialDevicesStore().scan(rows);
+  },
   async enumerate() {
     if (!isTauriRuntime()) return wsTransport.listPorts();
     const { invoke } = await import("@tauri-apps/api/core");
