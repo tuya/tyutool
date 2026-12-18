@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef } from "vue";
 import { useBatchFlashAuthStore } from "./batch-flash-auth";
+import { folderPath, isProjectPath } from "./project-paths";
 import { useFlashStore } from "./flash";
 import { useSerialDebugStore } from "./serial-debug";
 import { usePortManagerStore } from "./port-manager";
@@ -19,6 +20,7 @@ import {
   restoreProject,
   type Library,
   type Project,
+  type ProjectOptions,
   type Workspace,
 } from "./project-workspace";
 
@@ -71,7 +73,7 @@ export const useProjectsStore = defineStore("projects", () => {
     return {
       ...book,
       projects: book.projects.map((p) =>
-        p.id === book.active ? { ...p, ...projectSettings(data) } : p,
+        p.id === book.active ? { ...p, ...projectSettings(data, p.root) } : p,
       ),
     };
   }
@@ -101,6 +103,7 @@ export const useProjectsStore = defineStore("projects", () => {
       s = useSerialDebugStore();
     const data = p ? restoreProject(p) : free;
     f.projectMode = !!p;
+    f.projectRoot = p?.root ?? "";
     s.autoReconnect = false;
     s.sendInput = "";
     s.sendError = null;
@@ -135,7 +138,10 @@ export const useProjectsStore = defineStore("projects", () => {
     f.startWorkspacePersistence(() => autosave("flash"));
     s.startWorkspacePersistence(() => autosave("serial"));
   }
-  async function change(edit: (book: Library, data: Workspace) => Library) {
+  async function change(
+    edit: (book: Library, data: Workspace) => Library,
+    picked?: { id: string; matches: (File | null)[] },
+  ) {
     if (unreadable.value || !ready.value || switching.value || blocked.value)
       return false;
     switching.value = true;
@@ -145,16 +151,42 @@ export const useProjectsStore = defineStore("projects", () => {
       const data = capture();
       const before = updated(data);
       const next = edit(before, data);
+      const linked = picked && next.projects.find((p) => p.id === picked.id);
+      const attachments = linked?.flash.flashSegments.map((seg, i) => {
+        const file = picked?.matches[i];
+        if (file) {
+          seg.firmwarePath = folderPath(file);
+          return file;
+        }
+        // Never reuse the previous folder's File for a missing relative name.
+        return isProjectPath(seg.firmwarePath)
+          ? null
+          : (files.get(linked.id)?.[i] ?? null);
+      });
       if (next.active !== before.active && !before.active) {
         await saveFlashWorkspaceToStorage(data.flash, true);
         await saveSerialDebugWorkspace(data.serial, true);
       }
       if (blocked.value) return false;
       await saveLibrary(next);
+      if (linked && attachments) files.set(linked.id, attachments);
       library.value = next;
       if (next.active !== before.active) {
         useFlashStore().resetFlash(false);
         await apply(current.value);
+      } else if (
+        current.value &&
+        (picked?.id === next.active ||
+          current.value.root !==
+            before.projects.find((p) => p.id === before.active)?.root)
+      ) {
+        const f = useFlashStore();
+        f.resetFlash(false);
+        f.projectRoot = current.value.root ?? "";
+        await f.loadWorkspace(
+          restoreProject(current.value).flash,
+          files.get(current.value.id),
+        );
       }
       failed.value = false;
       return true;
@@ -177,39 +209,76 @@ export const useProjectsStore = defineStore("projects", () => {
       ),
     }));
   }
-  function create(name: string, note: string) {
+  function create(
+    name: string,
+    note: string,
+    options: ProjectOptions = {},
+    matches?: (File | null)[],
+  ) {
     const id = crypto.randomUUID();
-    return change((book, data) => {
-      files.set(id, files.get(book.active) ?? []);
-      return {
+    return change(
+      (book, data) => {
+        files.set(id, files.get(book.active) ?? []);
+        return {
+          ...book,
+          active: id,
+          projects: [
+            {
+              id,
+              name,
+              note,
+              usedAt: Date.now(),
+              ...options,
+              ...projectSettings(
+                {
+                  ...data,
+                  flash: useFlashStore().buildWorkspaceSnapshot(true),
+                },
+                options.root,
+              ),
+            },
+            ...book.projects,
+          ],
+        };
+      },
+      matches ? { id, matches } : undefined,
+    );
+  }
+  function rename(
+    id: string,
+    name: string,
+    note: string,
+    options?: ProjectOptions,
+    matches?: (File | null)[],
+  ) {
+    return change(
+      (book) => ({
         ...book,
-        active: id,
-        projects: [
-          {
-            id,
+        projects: book.projects.map((p) => {
+          if (p.id !== id) return p;
+          if (!options) return { ...p, name, note };
+          // Preserve existing relative names when relocating. Clearing the
+          // folder pins them to the last resolved absolute paths.
+          const data = restoreProject(
+            options.root && p.root ? { ...p, root: options.root } : p,
+          );
+          return {
+            ...p,
             name,
             note,
-            usedAt: Date.now(),
-            ...projectSettings({
-              ...data,
-              flash: useFlashStore().buildWorkspaceSnapshot(true),
-            }),
-          },
-          ...book.projects,
-        ],
-      };
-    });
+            ...options,
+            ...projectSettings(data, options.root),
+          };
+        }),
+      }),
+      matches ? { id, matches } : undefined,
+    );
   }
-  function rename(id: string, name: string, note: string) {
-    return change((book) => ({
-      ...book,
-      projects: book.projects.map((p) =>
-        p.id === id ? { ...p, name, note } : p,
-      ),
-    }));
-  }
-  function addImported(p: Project) {
-    return change((book) => ({ ...book, projects: [p, ...book.projects] }));
+  function addImported(p: Project, matches?: (File | null)[]) {
+    return change(
+      (book) => ({ ...book, projects: [p, ...book.projects] }),
+      matches ? { id: p.id, matches } : undefined,
+    );
   }
   async function remove(id: string) {
     const ok = await change((book) => ({

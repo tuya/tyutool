@@ -145,6 +145,7 @@ export const useFlashStore = defineStore("flash", () => {
   /** Opt-in: only when true are authorizeUuid/authorizeAuthKey persisted. */
   const rememberAuth = ref(false);
   const projectMode = ref(false);
+  const projectRoot = ref("");
   const autoConnected = ref(false);
 
   let progressTimer: ReturnType<typeof setInterval> | null = null;
@@ -398,7 +399,7 @@ export const useFlashStore = defineStore("flash", () => {
             ?.firmwarePath;
         const defaultPath = existingPath
           ? await dirname(existingPath)
-          : await homeDir();
+          : projectRoot.value || (await homeDir());
         const selected = await open({
           multiple: false,
           defaultPath,
@@ -1337,6 +1338,7 @@ export const useFlashStore = defineStore("flash", () => {
     authorizeAuthKey,
     rememberAuth,
     projectMode,
+    projectRoot,
     flashProgress,
     flashPhase,
     flashMessage,

@@ -1,3 +1,4 @@
+import { mkdir, writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "playwright/test";
 import { openUi } from "./helpers/serial-log";
 test("project switch restores independent flash and serial settings across reload", async ({
@@ -444,4 +445,154 @@ test.describe("serial project isolation", () => {
     await expect(aux).toHaveValue("");
     await expect(page.locator(".restore-draft")).toHaveCount(0);
   });
+});
+
+test("a successful flash opens the configured debug port and navigates after acknowledgement", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1050, height: 680 });
+  const opened: { port: string; baudRate: number }[] = [];
+  let succeed = false;
+  await page.addInitScript(() =>
+    localStorage.setItem("tyutool-locale", "zh-CN"),
+  );
+  await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:9527\/?$/, (socket) => {
+    socket.onMessage((raw) => {
+      const frame = JSON.parse(String(raw));
+      if (frame.type === "list_ports")
+        socket.send(JSON.stringify({ type: "ports", ports: ["COM7", "COM8"] }));
+      if (frame.type === "run_job")
+        socket.send(
+          JSON.stringify({
+            type: "progress",
+            payload: {
+              kind: "done",
+              result: succeed
+                ? { ok: { elapsed_secs: 1 } }
+                : { err: { message: "failed", elapsed_secs: 1 } },
+            },
+          }),
+        );
+      if (frame.type === "serial_debug_open") {
+        opened.push(frame.cfg);
+        socket.send(JSON.stringify({ type: "serial_debug_opened" }));
+      }
+    });
+  });
+  await page.goto("/flash");
+  const dialog = page.locator("dialog.projects");
+  await expect(page.locator(".project-switch")).toBeEnabled();
+  await page.evaluate(async () => {
+    const url = "/src/stores/flash.ts";
+    const f = (await import(url)).useFlashStore();
+    f.selectedSerialPort = "COM7";
+  });
+  const chooser = page.waitForEvent("filechooser");
+  await page.locator(".segment-layout:visible .ops-browse-btn").first().click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "demo.bin",
+    mimeType: "application/octet-stream",
+    buffer: Buffer.alloc(4096, 5),
+  });
+  await expect(page.locator(".flash-map")).toContainText("检查通过");
+  await page.locator(".project-switch").click();
+  await dialog.getByRole("button", { name: /另存为项目/ }).click();
+  await dialog.locator("#project-name").fill("T5AI");
+  const folder = info.outputPath("device");
+  await mkdir(folder + "/out", { recursive: true });
+  await writeFile(folder + "/out/demo.bin", Buffer.alloc(4096, 5));
+  await dialog.locator("input[webkitdirectory]").setInputFiles(folder);
+  await expect(dialog).toContainText("./out/demo.bin");
+  await expect(dialog.getByRole("combobox")).toHaveCount(0);
+  await dialog.getByLabel("烧录成功后打开串口").check();
+  await dialog.getByRole("combobox").selectOption("COM8");
+  await dialog.getByRole("spinbutton").fill("460800");
+  await expect(dialog.getByLabel("连接后切换到串口调试页")).toBeInViewport({
+    ratio: 1,
+  });
+  await dialog.screenshot({ path: info.outputPath("post-flash.png") });
+  await dialog.getByRole("button", { name: "保存并使用" }).click();
+  await expect(dialog).toHaveCount(0);
+  const flash = () =>
+    page.evaluate(async () => {
+      const url = "/src/stores/flash.ts";
+      const f = (await import(url)).useFlashStore();
+      await f.startOperation("flash");
+      return f.operationResult?.status;
+    });
+  expect(await flash()).toBe("error");
+  expect(opened).toEqual([]);
+  succeed = true;
+  expect(await flash()).toBe("success");
+  await expect(page).toHaveURL(/serial-debug/);
+  expect(opened).toEqual([
+    expect.objectContaining({ port: "COM8", baudRate: 460800 }),
+  ]);
+});
+
+test("changing the desktop project folder rechecks the relocated firmware", async ({
+  page,
+}, info) => {
+  await openUi(page, "/flash", "zh-CN", ["COM7"]);
+  const trigger = page.locator(".project-switch");
+  await expect(trigger).toBeEnabled();
+  await page.evaluate(async () => {
+    let root = "D:\\demo";
+    Object.assign(window, {
+      __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
+        invoke: async (
+          cmd: string,
+          args: { options?: { directory: boolean }; path?: string },
+        ) => {
+          if (cmd === "plugin:store|load") return 1;
+          if (cmd === "plugin:dialog|open") {
+            if (args.options?.directory) {
+              const selected = root;
+              root = "E:\\移动后的项目";
+              return selected;
+            }
+            return "D:\\demo\\out\\app.bin";
+          }
+          if (cmd === "plugin:path|resolve_directory") return "D:\\";
+          if (cmd === "inspect_firmware") {
+            if (
+              ![
+                "D:\\demo\\out\\app.bin",
+                "E:\\移动后的项目\\out\\app.bin",
+              ].includes(args.path ?? "")
+            )
+              throw Error("unknown firmware path");
+            return { size: 4096, sha256: "a".repeat(64), espId: null };
+          }
+          return null;
+        },
+      },
+    });
+  });
+  await page.locator(".segment-layout:visible .ops-browse-btn").first().click();
+  await expect(page.locator(".flash-map")).toContainText("检查通过");
+  const dialog = page.locator("dialog.projects");
+  await trigger.click();
+  await dialog.getByRole("button", { name: /另存为项目/ }).click();
+  await dialog.locator("#project-name").fill("T5AI");
+  await dialog.getByRole("button", { name: "选择目录" }).click();
+  await expect(dialog).toContainText("./out/app.bin");
+  await dialog.getByRole("button", { name: "保存并使用" }).click();
+  await expect(dialog).toHaveCount(0);
+  await trigger.click();
+  await dialog.getByRole("button", { name: "编辑项目" }).click();
+  await dialog.getByRole("button", { name: "更换目录" }).click();
+  await expect(dialog).toContainText("E:\\移动后的项目");
+  await dialog.getByLabel("烧录成功后打开串口").check();
+  await dialog.screenshot({ path: info.outputPath("folder.png") });
+  await dialog.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(dialog).toContainText("E:\\移动后的项目");
+  await page.keyboard.press("Escape");
+  await expect(
+    page.locator(".segment-layout:visible .segment-path-input").first(),
+  ).toHaveValue("E:\\移动后的项目\\out\\app.bin");
+  await expect(page.locator(".flash-map")).toContainText("检查通过");
 });

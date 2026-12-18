@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, nextTick, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import TyProjectOptions from "./TyProjectOptions.vue";
 import { useProjectsStore } from "@/stores/projects";
 import {
   importProject,
   downloadProject,
   projectSettings,
   type Project,
+  type ProjectOptions,
+  restoreProject,
 } from "@/stores/project-workspace";
 import { chipManifest } from "@/features/firmware-flash/chip-manifests";
 import { wslDistribution } from "@/features/firmware-flash/wsl-path";
@@ -14,6 +17,8 @@ import { parseHexAddr } from "@/features/firmware-flash/hex";
 import { formatBytes } from "@/features/firmware-flash/flash-plan";
 const { t, locale } = useI18n();
 const store = useProjectsStore();
+const options = ref<ProjectOptions>({});
+const matches = ref<(File | null)[]>();
 const dialog = ref<HTMLDialogElement>();
 const picker = ref<HTMLInputElement>();
 const query = ref(""),
@@ -48,6 +53,16 @@ const target = computed(() =>
 const data = computed(() =>
   shown.value && store.ready ? store.preview(selected.value) : undefined,
 );
+const source = computed(() => {
+  if (mode.value === "import" && imported.value) {
+    const workspace = restoreProject(imported.value);
+    workspace.flash.flashSegments = imported.value.flash.flashSegments;
+    return workspace;
+  }
+  return mode.value === "create"
+    ? store.preview(store.library.active)
+    : data.value;
+});
 const capacity = computed(() =>
   Number(chipManifest(data.value!.flash.selectedChipId).flashSize),
 );
@@ -96,6 +111,11 @@ async function form(action: typeof mode.value) {
       : action === "create"
         ? undefined
         : target.value;
+  matches.value = undefined;
+  options.value = {
+    root: p?.root,
+    afterFlash: p?.afterFlash && { ...p.afterFlash },
+  };
   name.value = p?.name ?? "";
   note.value = p?.note ?? "";
   await nextTick();
@@ -120,20 +140,35 @@ async function submit() {
   let ok;
   switch (mode.value) {
     case "create":
-      ok = await store.create(n, note.value.trim());
+      ok = await store.create(
+        n,
+        note.value.trim(),
+        options.value,
+        matches.value,
+      );
       break;
     case "edit":
-      ok = await store.rename(id!, n, note.value.trim());
+      ok = await store.rename(
+        id!,
+        n,
+        note.value.trim(),
+        options.value,
+        matches.value,
+      );
       break;
     case "delete":
       ok = await store.remove(id!);
       break;
     case "import":
-      ok = await store.addImported({
-        ...imported.value!,
-        name: n,
-        note: note.value.trim(),
-      });
+      ok = await store.addImported(
+        {
+          ...imported.value!,
+          root: options.value.root,
+          name: n,
+          note: note.value.trim(),
+        },
+        matches.value,
+      );
       break;
     default:
       ok = await store.select(id);
@@ -170,7 +205,10 @@ async function readFile() {
 async function download() {
   if (!target.value || !data.value) return;
   try {
-    await downloadProject({ ...target.value, ...projectSettings(data.value) });
+    await downloadProject({
+      ...target.value,
+      ...projectSettings(data.value, target.value.root),
+    });
   } catch {
     error.value = t("projects.failed");
   }
@@ -350,6 +388,21 @@ async function download() {
                   data.serial.sendHistory.filter((x) => x.favorite).length
                 }}
               </div>
+              <div v-if="target?.afterFlash" class="line">
+                <b>{{ t("projects.afterFlash") }}</b>
+                <span
+                  >{{ target.afterFlash.port || t("projects.samePort") }} ·
+                  {{
+                    target.afterFlash.baud ??
+                    data.serial.customBaudRate ??
+                    data.serial.baudRate ??
+                    t("projects.follow")
+                  }}</span
+                >
+              </div>
+              <div v-if="target?.root" class="line">
+                <b>{{ t("projects.root") }}</b><span>{{ target.root }}</span>
+              </div>
               <p class="mt-4 rounded-lg bg-[var(--ty-surface-muted)] p-3">
                 {{ t("projects.auto") }}<br />{{ t("projects.private") }}
               </p>
@@ -367,13 +420,15 @@ async function download() {
             <label
               >{{ t("projects.note") }}<input maxlength="180" v-model="note"
             /></label>
-            <p>
-              {{
-                mode === "import"
-                  ? t("projects.transfer")
-                  : t("projects.private")
-              }}
-            </p>
+            <TyProjectOptions
+              v-if="source"
+              v-model="options"
+              v-model:matches="matches"
+              :source="source"
+              :importing="mode === 'import'"
+              :previous-root="mode === 'edit' ? target?.root : undefined"
+            />
+            <p v-if="mode === 'import'">{{ t("projects.transfer") }}</p>
           </div>
           <p
             v-if="store.switching || store.blocked || error || store.failed"
@@ -471,7 +526,7 @@ async function download() {
   background: #141b2455;
 }
 .projects:not(:has(.layout)) {
-  max-width: 450px;
+  max-width: 510px;
 }
 .projects header,
 .projects footer {
@@ -512,6 +567,10 @@ async function download() {
   max-height: 60vh;
   overflow: auto;
   overflow-wrap: anywhere;
+}
+fieldset > .detail {
+  max-height: calc(92vh - 136px);
+  padding: 16px 20px;
 }
 .list {
   padding: 12px;
