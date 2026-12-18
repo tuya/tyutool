@@ -162,3 +162,52 @@ it("preserves a missing project port and checks a changed image against the save
   expect(f.selectedSerialPort).toBe("COM19");
   expect(f.canFlash).toBe(false);
 });
+
+it("moves every relative image, keeps external paths and checksums, and can unlink a folder", async () => {
+  const store = useProjectsStore(),
+    flash = useFlashStore();
+  await store.initialize();
+  const base = flash.flashSegments[0];
+  flash.flashSegments = [
+    "/work/demo/out/a.bin",
+    "/work/demo/b.bin",
+    "/work/demo-external/c.bin",
+  ].map((firmwarePath, i) => ({
+    ...base,
+    id: String(i),
+    firmwarePath,
+    inspection: { size: 32, espId: null, sha256: "a".repeat(64) },
+  }));
+  const afterFlash = { port: "COM9", baud: 460800, navigate: false };
+  await store.create("Demo", "", { root: "/work/demo", afterFlash });
+  const project = (await loadLibrary()).projects[0];
+  expect(project.afterFlash).toEqual(afterFlash);
+  expect(project.flash.flashSegments.map((s) => s.firmwarePath)).toEqual([
+    "./out/a.bin",
+    "./b.bin",
+    "/work/demo-external/c.bin",
+  ]);
+  const portable = exportProject(project);
+  expect(portable).not.toMatch(/work|afterFlash/);
+  const restored = importProject(portable);
+  expect(restored.flash.flashSegments.map((s) => s.firmwarePath)).toEqual([
+    "./out/a.bin",
+    "./b.bin",
+    "",
+  ]);
+  expect(restored.root).toBeUndefined();
+  await store.rename(project.id, "Demo", "", { root: "/new", afterFlash });
+  const paths = ["/new/out/a.bin", "/new/b.bin", "/work/demo-external/c.bin"];
+  expect(flash.flashSegments.map((s) => s.firmwarePath)).toEqual(paths);
+  expect(flash.flashSegments[0].expectedSha256).toBe("a".repeat(64));
+  await store.rename(project.id, "Demo", "", {
+    root: undefined,
+    afterFlash: undefined,
+  });
+  expect(
+    (await loadLibrary()).projects[0].flash.flashSegments.map(
+      (s) => s.firmwarePath,
+    ),
+  ).toEqual(paths);
+  expect(store.current?.afterFlash).toBeUndefined();
+});

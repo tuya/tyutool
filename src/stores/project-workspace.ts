@@ -1,3 +1,8 @@
+import {
+  isProjectPath,
+  relativeFirmware,
+  resolveFirmware,
+} from "./project-paths";
 import { isTauriRuntime } from "@/runtime";
 import {
   parseFlashWorkspaceJson,
@@ -12,7 +17,12 @@ export interface Workspace {
   flash: FlashWorkspaceSerialized;
   serial: SerialDebugWorkspaceSerialized;
 }
-export interface Project {
+export interface ProjectOptions {
+  root?: string;
+  afterFlash?: { port: string; baud: number | null; navigate: boolean };
+}
+
+export interface Project extends ProjectOptions {
   id: string;
   name: string;
   note: string;
@@ -32,7 +42,7 @@ export interface Library {
 
 const key = "tyutool-projects-v1";
 
-export function projectSettings(data: Workspace) {
+export function projectSettings(data: Workspace, root = "") {
   // Allowlist configuration so new credential fields cannot leak into a profile.
   const flash = {
     v: data.flash.v,
@@ -41,7 +51,10 @@ export function projectSettings(data: Workspace) {
     selectedBaudRate: data.flash.selectedBaudRate,
     authBaudRate: data.flash.authBaudRate,
     selectedChipId: data.flash.selectedChipId,
-    flashSegments: data.flash.flashSegments,
+    flashSegments: data.flash.flashSegments.map((s) => ({
+      ...s,
+      firmwarePath: relativeFirmware(root, s.firmwarePath),
+    })),
     activeSegmentIndex: data.flash.activeSegmentIndex,
     eraseAdvancedOpen: data.flash.eraseAdvancedOpen,
     eraseStartAddr: data.flash.eraseStartAddr,
@@ -63,6 +76,10 @@ export function restoreProject(project: Project): Workspace {
   return {
     flash: {
       ...project.flash,
+      flashSegments: project.flash.flashSegments.map((s) => ({
+        ...s,
+        firmwarePath: resolveFirmware(project.root ?? "", s.firmwarePath),
+      })),
       authorizeUuid: "",
       authorizeAuthKey: "",
       rememberAuth: false,
@@ -74,7 +91,8 @@ export function restoreProject(project: Project): Workspace {
   };
 }
 
-// Portable profiles never grant filesystem access or carry command payloads.
+// A portable profile carries only relative names. The user must explicitly
+// choose a local folder before any of those names can be inspected.
 export function exportProject(p: Project) {
   return JSON.stringify(
     {
@@ -88,7 +106,8 @@ export function exportProject(p: Project) {
         readFileNameModified: false,
         flashSegments: p.flash.flashSegments.map((s) => ({
           ...s,
-          firmwarePath: "",
+          firmwarePath:
+            p.root && isProjectPath(s.firmwarePath) ? s.firmwarePath : "",
           sha256: undefined,
         })),
       },
@@ -121,11 +140,33 @@ function parseProject(value: unknown, portable = false): Project {
     flash.readFileNameModified = false;
     flash.flashSegments.forEach((s) => {
       s.id = crypto.randomUUID();
-      s.firmwarePath = "";
+      if (!isProjectPath(s.firmwarePath)) s.firmwarePath = "";
       delete s.sha256;
     });
     serial.autoSave = false;
     serial.autoSaveDir = "";
+  }
+  const options: ProjectOptions = {};
+  if (!portable) {
+    if (typeof p.root === "string" && p.root) options.root = p.root;
+    const rule = p.afterFlash as
+      Partial<NonNullable<ProjectOptions["afterFlash"]>> | undefined;
+    if (
+      rule &&
+      typeof rule.port === "string" &&
+      typeof rule.navigate === "boolean" &&
+      (rule.baud === null ||
+        (typeof rule.baud === "number" &&
+          Number.isInteger(rule.baud) &&
+          rule.baud > 0 &&
+          rule.baud <= 0xffffffff))
+    ) {
+      options.afterFlash = {
+        port: rule.port,
+        baud: rule.baud,
+        navigate: rule.navigate,
+      };
+    }
   }
   const id = portable ? crypto.randomUUID() : p.id;
   if (typeof id !== "string" || !id) throw Error("invalid id");
@@ -135,6 +176,7 @@ function parseProject(value: unknown, portable = false): Project {
     note: typeof p.note === "string" ? p.note.slice(0, 180) : "",
     usedAt: !portable && typeof p.usedAt === "number" ? p.usedAt : 0,
     ...projectSettings({ flash, serial }),
+    ...options,
   };
 }
 export function importProject(raw: string) {
