@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useSerialDevicesStore } from "@/stores/serial-devices";
+import { useProjectsStore } from "@/stores/projects";
+
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { useFirmwareFlashContext } from "../context";
@@ -8,6 +11,13 @@ import TyBaudRateInput from "@/components/TyBaudRateInput.vue";
 
 const { t } = useI18n();
 const ctx = useFirmwareFlashContext();
+const projects = useProjectsStore();
+const devices = useSerialDevicesStore();
+const mismatch = computed(
+  () =>
+    ctx.selectedSerialPort !== "auto" &&
+    devices.mismatch("flash", ctx.selectedSerialPort),
+);
 
 /** True when the authorize tab is active — baud rate then controls auth baud. */
 const isAuthTab = computed(() => ctx.activeTab === "authorize");
@@ -20,11 +30,17 @@ const authBaudSelectVal = computed({
 });
 
 const serialPortOptions = computed<TySelectOption[]>(() => {
-  const realPorts: TySelectOption[] = ctx.SERIAL_PORT_OPTIONS.map((p) => ({
-    value: p.value,
-    label: p.label,
-    ...(p.optionTooltip ? { optionTooltip: p.optionTooltip } : {}),
-  }));
+  const realPorts: TySelectOption[] = ctx.SERIAL_PORT_OPTIONS.map((p) => {
+    const row = devices.rows.find((r) => r.path === p.value);
+    return {
+      value: p.value,
+      label: row ? devices.label(row, t) : p.label,
+      ...(p.optionTooltip &&
+      !(row && devices.marks.get(devices.markId(row))?.role)
+        ? { optionTooltip: p.optionTooltip }
+        : {}),
+    };
+  });
   if (ctx.isPortFreeChipId(ctx.selectedChipId) && !isAuthTab.value) {
     return [{ value: "auto", label: "USB Mass Storage (Auto)" }, ...realPorts];
   }
@@ -73,7 +89,7 @@ const serialPortValue = computed({
     return ctx.selectedSerialPort;
   },
   set: (val: string) => {
-    ctx.selectedSerialPort = val;
+    projects.selectPort("flash", val);
   },
 });
 
@@ -134,7 +150,7 @@ const chipValue = computed({
           :options="serialPortOptions"
           :disabled="ctx.busy"
           :aria-describedby="
-            ctx.portsRefreshing || ctx.portsRefreshError
+            ctx.portsRefreshing || ctx.portsRefreshError || mismatch
               ? 'flash-port-feedback'
               : undefined
           "
@@ -185,7 +201,7 @@ const chipValue = computed({
         />
       </div>
       <div
-        v-if="ctx.portsRefreshing || ctx.portsRefreshError"
+        v-if="ctx.portsRefreshing || ctx.portsRefreshError || mismatch"
         id="flash-port-feedback"
         class="w-full flex flex-wrap items-center gap-2 text-xs text-[var(--ty-text-muted)]"
         :class="{
@@ -198,6 +214,9 @@ const chipValue = computed({
         }}</span>
         <span v-else-if="ctx.portsRefreshError" role="alert">{{
           ctx.portsRefreshError
+        }}</span>
+        <span v-else-if="mismatch" role="alert">{{
+          t("devices.mismatch")
         }}</span>
       </div>
     </template>

@@ -1,5 +1,6 @@
+import { useSerialDevicesStore } from "./serial-devices";
 import { defineStore } from "pinia";
-import { computed, ref, shallowRef } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { useBatchFlashAuthStore } from "./batch-flash-auth";
 import { folderPath, isProjectPath } from "./project-paths";
 import { useFlashStore } from "./flash";
@@ -25,6 +26,7 @@ import {
 } from "./project-workspace";
 
 export const useProjectsStore = defineStore("projects", () => {
+  const devices = useSerialDevicesStore();
   const library = shallowRef<Library>({ v: 1, active: null, projects: [] });
   const current = computed(() =>
     library.value.projects.find((p) => p.id === library.value.active),
@@ -48,6 +50,54 @@ export const useProjectsStore = defineStore("projects", () => {
       f.flashSegments.some((seg) => seg.inspecting)
     );
   });
+  // Resolve only while idle. Scans also run while a job owns the port.
+  watch(
+    () => [
+      devices.rows,
+      ready.value,
+      switching.value,
+      current.value?.id,
+      useFlashStore().busy,
+      useFlashStore().connected,
+      useSerialDebugStore().open,
+      useSerialDebugStore().opening,
+    ],
+    () => {
+      if (!current.value || switching.value || !ready.value) return;
+      const flash = useFlashStore(),
+        serial = useSerialDebugStore();
+      const target = devices.resolve("flash", flash.selectedSerialPort);
+      if (
+        target &&
+        !flash.busy &&
+        !flash.connected &&
+        flash.selectedSerialPort !== "auto"
+      )
+        flash.selectedSerialPort = target;
+      const debug = devices.resolve("debug", serial.port);
+      if (
+        debug &&
+        !serial.open &&
+        !serial.opening &&
+        !serial.retryPort &&
+        !serial.pendingResume
+      )
+        serial.port = debug;
+      const rule = current.value.afterFlash;
+      if (rule?.port && !flash.busy) {
+        const mapped = devices.resolve("afterFlash", rule.port);
+        if (mapped && mapped !== rule.port) void autosave("flash");
+      }
+    },
+  );
+  function selectPort(slot: "flash" | "debug", path: string) {
+    if (slot === "flash") useFlashStore().selectedSerialPort = path;
+    else useSerialDebugStore().port = path;
+    if (current.value) {
+      devices.choose(slot, path);
+      void autosave(slot === "flash" ? "flash" : "serial");
+    }
+  }
   const unreadable = ref(false);
   let free: Workspace;
   // Browser File objects are scoped to this session. Never serialize their contents.
@@ -73,7 +123,19 @@ export const useProjectsStore = defineStore("projects", () => {
     return {
       ...book,
       projects: book.projects.map((p) =>
-        p.id === book.active ? { ...p, ...projectSettings(data, p.root) } : p,
+        p.id === book.active
+          ? {
+              ...p,
+              ...projectSettings(data, p.root),
+              devices: { ...devices.bindings },
+              afterFlash: p.afterFlash && {
+                ...p.afterFlash,
+                port:
+                  devices.resolve("afterFlash", p.afterFlash.port) ||
+                  p.afterFlash.port,
+              },
+            }
+          : p,
       ),
     };
   }
@@ -117,6 +179,7 @@ export const useProjectsStore = defineStore("projects", () => {
       s = useSerialDebugStore();
     try {
       library.value = await loadLibrary();
+      devices.bindings = { ...current.value?.devices };
     } catch {
       unreadable.value = true;
       failed.value = true;
@@ -171,6 +234,7 @@ export const useProjectsStore = defineStore("projects", () => {
       await saveLibrary(next);
       if (linked && attachments) files.set(linked.id, attachments);
       library.value = next;
+      devices.bindings = { ...current.value?.devices };
       if (next.active !== before.active) {
         useFlashStore().resetFlash(false);
         await apply(current.value);
@@ -229,6 +293,19 @@ export const useProjectsStore = defineStore("projects", () => {
               note,
               usedAt: Date.now(),
               ...options,
+              devices: {
+                flash:
+                  devices.bindings.flash ??
+                  devices.keys.get(data.flash.selectedSerialPort),
+                debug:
+                  devices.bindings.debug ?? devices.keys.get(data.serial.port),
+                afterFlash:
+                  options.afterFlash?.port &&
+                  options.afterFlash.port === current.value?.afterFlash?.port
+                    ? (devices.bindings.afterFlash ??
+                      devices.keys.get(options.afterFlash.port))
+                    : devices.keys.get(options.afterFlash?.port ?? ""),
+              },
               ...projectSettings(
                 {
                   ...data,
@@ -267,6 +344,13 @@ export const useProjectsStore = defineStore("projects", () => {
             name,
             note,
             ...options,
+            devices: {
+              ...p.devices,
+              afterFlash:
+                options.afterFlash?.port === p.afterFlash?.port
+                  ? p.devices?.afterFlash
+                  : devices.keys.get(options.afterFlash?.port ?? ""),
+            },
             ...projectSettings(data, options.root),
           };
         }),
@@ -303,6 +387,7 @@ export const useProjectsStore = defineStore("projects", () => {
     switching,
     blocked,
     initialize,
+    selectPort,
     preview,
     select,
     create,

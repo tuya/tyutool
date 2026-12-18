@@ -1,3 +1,5 @@
+import { useSerialDevicesStore } from "@/stores/serial-devices";
+import { serialPortDiscovery } from "@/features/serial-port-indicators/discovery";
 import { ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -7,6 +9,7 @@ import { useSerialDebugStore } from "@/stores/serial-debug";
 import { usePortManagerStore } from "@/stores/port-manager";
 
 export function usePostFlashDebug() {
+  const devices = useSerialDevicesStore();
   const projects = useProjectsStore();
   const flash = useFlashStore();
   const serial = useSerialDebugStore();
@@ -27,7 +30,7 @@ export function usePostFlashDebug() {
         result.status !== "success"
       )
         return;
-      const port = rule.port || result.port.trim();
+      let port = rule.port || result.port.trim();
       let cancelled = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       cleanup(() => {
@@ -49,6 +52,18 @@ export function usePostFlashDebug() {
       await Promise.resolve();
       if (!current()) return;
       if (!port || port === "auto") return report(t("projects.noDebugPort"));
+      const slot = rule.port ? "afterFlash" : "flash";
+      if (devices.bindings[slot]) {
+        try {
+          await serialPortDiscovery.listPorts();
+        } catch {
+          return report(t("projects.debugFailed", { port }));
+        }
+        if (!current()) return;
+        const resolved = devices.resolve(slot, port);
+        if (!resolved) return report(t("devices.mismatch"));
+        port = resolved;
+      }
       const baud = rule.baud ?? serial.customBaudRate ?? serial.baudRate;
       if (
         serial.opening ||
@@ -61,7 +76,7 @@ export function usePostFlashDebug() {
         return report(t("projects.debugBusy", { port }));
       }
       if (!serial.open) {
-        serial.port = port;
+        projects.selectPort("debug", port);
         if (rule.baud !== null) {
           if (serial.commonBaudRates.some((rate) => rate === baud)) {
             serial.customBaudRate = null;

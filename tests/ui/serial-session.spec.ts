@@ -350,7 +350,7 @@ test("stopping or leaving serial debug cancels a pending timer", async ({
     const { router } = await import(url);
     await router.push("/toolbox");
   });
-  await expect(page.locator(".tool-card")).toBeVisible();
+  await expect(page.locator('[data-tool-id="batch-flash-auth"]')).toBeVisible();
   await page.waitForTimeout(1100);
   expect(writes).toHaveLength(0);
 });
