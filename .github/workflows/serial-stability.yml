@@ -1,0 +1,37 @@
+name: Serial stability
+
+on:
+  schedule:
+    - cron: "23 19 * * *" # 03:23 China Standard Time
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/serial-stability.yml"
+      - "crates/tyutool-serve/src/serial_pty.rs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: serial-stability-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  serial-stability:
+    name: Linux serial stability
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: "ci-rust"
+          save-if: false
+      - name: Check repeated serial sessions and 32 MiB of PTY traffic
+        shell: bash
+        run: |
+          test_name=serial_pty::sustained_serial_sessions
+          cargo test --locked -p tyutool-serve --lib "$test_name" -- --exact --ignored --nocapture | tee "$RUNNER_TEMP/serial-test.log"
+          # Cargo succeeds even when the filter matched no tests.
+          grep -F "test result: ok. 1 passed" "$RUNNER_TEMP/serial-test.log"

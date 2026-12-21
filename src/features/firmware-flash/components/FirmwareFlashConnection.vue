@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useSerialDevicesStore } from "@/stores/serial-devices";
+import { useProjectsStore } from "@/stores/projects";
+
 import { computed, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useFirmwareFlashContext } from "../context";
@@ -9,6 +12,13 @@ import SwdConnectionFields from "./SwdConnectionFields.vue";
 
 const { t } = useI18n();
 const ctx = useFirmwareFlashContext();
+const projects = useProjectsStore();
+const devices = useSerialDevicesStore();
+const mismatch = computed(
+  () =>
+    ctx.selectedSerialPort !== "auto" &&
+    devices.mismatch("flash", ctx.selectedSerialPort),
+);
 
 /** True when the authorize tab is active — baud rate then controls auth baud. */
 const isAuthTab = computed(() => ctx.activeTab === "authorize");
@@ -53,6 +63,18 @@ const serialPortOptions = computed<TySelectOption[]>(() => {
   if (ctx.isPortFreeChipId(ctx.selectedChipId) && !isAuthTab.value) {
     return [{ value: "auto", label: "USB Mass Storage (Auto)" }, ...realPorts];
   }
+  if (
+    ctx.projectMode &&
+    ctx.selectedSerialPort &&
+    !realPorts.some((p) => p.value === ctx.selectedSerialPort)
+  ) {
+    realPorts.unshift({
+      value: ctx.selectedSerialPort,
+      label:
+        ctx.selectedSerialPort + " — " + t("serialDebug.conn.portUnavailable"),
+      disabled: true,
+    });
+  }
   if (realPorts.length === 0) {
     return [
       { value: "", label: t("flash.noPortsPlaceholder"), disabled: true },
@@ -86,7 +108,7 @@ const serialPortValue = computed({
     return ctx.selectedSerialPort;
   },
   set: (val: string) => {
-    ctx.selectedSerialPort = val;
+    projects.selectPort("flash", val);
   },
 });
 
@@ -169,7 +191,7 @@ const chipValue = computed({
           :options="serialPortOptions"
           :disabled="ctx.busy"
           :aria-describedby="
-            ctx.portsRefreshing || ctx.portsRefreshError
+            ctx.portsRefreshing || ctx.portsRefreshError || mismatch
               ? 'flash-port-feedback'
               : undefined
           "
@@ -221,7 +243,9 @@ const chipValue = computed({
       </div>
       <SwdConnectionFields v-if="isSwd" />
       <div
-        v-if="!isSwd && (ctx.portsRefreshing || ctx.portsRefreshError)"
+        v-if="
+          !isSwd && (ctx.portsRefreshing || ctx.portsRefreshError || mismatch)
+        "
         id="flash-port-feedback"
         class="w-full flex flex-wrap items-center gap-2 text-xs text-[var(--ty-text-muted)]"
         :class="{
@@ -234,6 +258,9 @@ const chipValue = computed({
         }}</span>
         <span v-else-if="ctx.portsRefreshError" role="alert">{{
           ctx.portsRefreshError
+        }}</span>
+        <span v-else-if="mismatch" role="alert">{{
+          t("devices.mismatch")
         }}</span>
       </div>
     </template>

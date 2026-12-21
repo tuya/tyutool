@@ -40,6 +40,14 @@
         <figcaption>顶部连接栏：串口选择、波特率、芯片型号、状态点</figcaption>
       </figure>
 
+      <h3 id="projects">自由模式和项目配置</h3>
+      <p>原有配置会保留在<strong>自由模式</strong>。偶尔烧录或调试时，直接使用即可。需要经常切换设备时，点击侧栏里的模式或项目名，选择<strong>另存为项目</strong>。输入名称后，当前配置会复制到新项目。自由模式和各项目分别自动保存，启动时恢复上次使用的模式或项目。</p>
+      <p>项目保存芯片、串口、波特率、固件路径、分段地址、读取和擦除设置，以及串口调试参数和收藏指令。项目不保存 UUID、AuthKey 和普通收发历史。切换前请先结束任务并关闭串口。先预览分段和端口，再点击切换。切换不会自动连接或烧录。删除项目只移除本地配置。</p>
+      <p>选择端口后另存为项目，已有项目请重新选择一次。项目会根据 USB 转串口设备的序列号、VID/PID 和接口信息自动跟随端口换号，并在设备缺失或被替换时阻止误操作。更换转接线另一端的开发板时，请自行核对目标。设备标识只保存在本机，不会随项目导出。</p>
+      <p><strong>移动项目</strong>时，在「另存为项目」或「编辑项目」中选择项目目录。比如选择 <code>D:\demo</code> 后，目录下的固件会记为 <code>./out/app.bin</code>。移动后只需点「更换目录」，确认每段固件通过检查。目录外的文件保留原路径。取消关联不会删除文件。</p>
+      <p><strong>烧录成功后打开串口</strong>默认关闭。开启后，默认使用本次烧录串口和项目的调试波特率，连接成功后进入串口调试页。日志走另一根串口线时，选择对应端口。也可以指定波特率，或取消切换页面以留在烧录页。已有的其他串口连接会保留。</p>
+      <p>导出 JSON 会保留相对路径，不含本机目录、绝对路径、收藏指令、固件内容或烧录后自动连接设置。导入时选择本机项目目录，再核对端口和分段地址。浏览器刷新后需重新选择目录或固件。同名文件无法唯一匹配时，请手动选择。</p>
+
       <h2 id="connection">2. 连接栏</h2>
       <p>连接栏位于页面顶部，集中了所有与设备链路相关的控件：</p>
       <ul>
@@ -64,7 +72,7 @@
           <tr><td><code>esp32p4</code></td><td><code>460800</code></td><td><code>115200</code></td><td>16 MiB</td><td><code>fullChip</code></td></tr>
           <tr><td><code>esp32s3</code></td><td><code>460800</code></td><td><code>115200</code></td><td>16 MiB</td><td><code>fullChip</code></td></tr>
           <tr><td><code>t5ai</code>（别名 <code>t5</code>）</td><td><code>921600</code></td><td><code>115200</code></td><td>8 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
-          <tr><td><code>t1</code></td><td><code>921600</code></td><td><code>115200</code></td><td>8 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
+          <tr><td><code>t1</code></td><td><code>921600</code></td><td><code>115200</code></td><td>2 MiB</td><td>擦除固件（保留设备数据）</td></tr>
           <tr><td><code>t3</code></td><td><code>921600</code></td><td><code>115200</code></td><td>4 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
           <tr><td><code>t2</code></td><td><code>921600</code></td><td><code>115200</code></td><td>2 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
           <tr><td><code>bk7231n</code></td><td><code>921600</code></td><td><code>115200</code></td><td>2 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
@@ -96,9 +104,10 @@
       <ul>
         <li>点击“添加段（add segment）”时，新段的起始地址默认等于<strong>上一段的结束地址</strong>，省去手动输入。</li>
         <li>为某一段选择固件文件后，结束地址会<strong>自动计算</strong>为 <code>start + 文件大小</code>。</li>
-        <li>结束地址<strong>不包含在范围内</strong>。起点和终点可独立编辑，修改起点不会重算终点。每段显示已测量的文件大小和范围长度；恢复的路径尚未测量大小时会明确提示。地址错误显示在相关输入框旁。</li>
+        <li>结束地址<strong>不包含在范围内</strong>。起点和终点可独立编辑，修改起点不会重算终点。</li>
       </ul>
-      <p>只有当<strong>所有段都已填入固件路径</strong>时，Flash 按钮才会启用；任一段缺少路径时按钮保持禁用。</p>
+      <p>选择固件后，<strong>Flash 地址分布</strong>按文件大小显示本次计划写入的区域。点击色块可定位到对应分段，展开详情可核对 SHA-256。空白区域不代表设备上的数据已擦除。</p>
+      <p>缺少文件、文件为空或不可读、范围过短、地址越界或分段共用擦除扇区时，无法开始烧录。可能覆盖设备数据或识别到 ESP 镜像与所选芯片不符时，需要先确认风险。桌面版会在烧录前再次校验文件，文件变更后请重新选择。</p>
       <figure class="shot">
         <img src="../assets/images/flash-flash-tab.png" alt="Flash 标签：多段表格、起始/结束地址、Flash 按钮" loading="lazy">
         <figcaption>Flash 标签：多段表格、起始/结束地址、Flash 按钮</figcaption>
@@ -108,12 +117,19 @@
         最常见的用法是“bootloader + app”：第一段写引导程序（地址较低），第二段写主应用。一次性写入可以避免分两次操作、中间忘记切换地址导致的覆盖事故。
       </div>
 
+      <p>烧录失败时，结果卡片会根据错误和最后上报的阶段给出排查建议。收到分段进度时，还会显示段号。展开<strong>原始错误</strong>可查看具体信息。核对配置后再重新烧录。</p>
+
+      <h3 id="wsl">在 Windows 上选择 WSL 中的固件</h3>
+      <p>点击目标分段的<strong>浏览</strong>，在 Windows 文件选择器的地址栏输入 <code>\\wsl.localhost</code> 或 <code>\\wsl$</code>，进入对应发行版的固件目录，选中文件并打开。也可在文件名栏粘贴完整路径，例如 <code>\\wsl.localhost\Ubuntu-24.04\home\dev\build\QIO.bin</code>。</p>
+      <p>本地项目会保留发行版和完整路径。文件不可读时会阻止烧录。启动对应的 WSL 发行版并确认文件存在后，点击<strong>重新检查</strong>。若项目中保存的固件已重新编译，请重新选择文件并核对分段地址。</p>
+
       <h2 id="erase">5. Erase 标签 — 擦除</h2>
       <p>Erase 标签用于擦除 flash 中的指定区域。提供两种擦除方式：</p>
       <ul>
         <li><strong>按地址擦除</strong>：输入起始（start）和结束（end）地址（十六进制），界面会<strong>实时校验对齐</strong>。</li>
         <li><strong>高级 — 擦除预设（Advanced）</strong>：按芯片型号提供预设范围，具体见上方<a href="#chip">芯片清单表</a>（<code>authInfo</code> / <code>fullChipNoRf</code> / <code>fullChip</code>，并非每款芯片都全部具备）。</li>
       </ul>
+      <p>T1 固件擦除预设的结束地址为 <code>0x001D8000</code>（不含该地址），保留已知布局中的键值存储区和 RF 校准区。擦除 T1 授权数据时，请按模组所用固件的分区表填写地址。</p>
       <p>擦除预设（erase preset）的含义：</p>
       <table>
         <thead><tr><th>预设类型</th><th>含义</th></tr></thead>
@@ -172,6 +188,7 @@
       </figure>
 
       <h2 id="progress">8. 进度与日志</h2>
+      <p>拖动操作区和日志之间的分隔条即可调整宽度。也可以用 Tab 选中分隔条，再按左右方向键调整。双击分隔条恢复默认宽度，点击日志标题旁的箭头可展开或还原日志。</p>
       <p>页面右侧是一个常驻的<strong>进度 + 日志</strong>面板：</p>
       <ul>
         <li><strong>分阶段进度条</strong>：按操作阶段（phase）显示进度，每个阶段有自己的<strong>主题色</strong>、当前<strong>百分比</strong>；对于无法预估进度的阶段会显示<strong>不确定（indeterminate）</strong>状态。</li>

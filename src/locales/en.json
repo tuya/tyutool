@@ -1,4 +1,64 @@
 {
+  "projects": {
+    "wsl": "WSL path",
+    "wslUnavailable": "Check the WSL distribution and file path. Start the distribution and retry.",
+    "retry": "Check again",
+    "title": "Project profiles",
+    "free": "Free mode",
+    "freeHint": "Remembers your last settings",
+    "current": "Current",
+    "search": "Find project or chip",
+    "empty": "No matching projects",
+    "create": "Save as project",
+    "edit": "Edit project",
+    "delete": "Delete project",
+    "remove": "Delete the local settings for “{name}”? Firmware files will stay in place. Removing the active project returns you to Free mode.",
+    "name": "Project name",
+    "note": "Notes (optional)",
+    "invalid": "Enter a unique project name.",
+    "apply": "Switch project",
+    "back": "Return to Free mode",
+    "save": "Save",
+    "use": "Save and switch",
+    "auto": "Changes are saved automatically. Switching does not connect or flash a device.",
+    "private": "Projects keep settings and favorite commands. Credentials and send/receive history are excluded.",
+    "busy": "Finish active jobs, close open ports and wait for file checks.",
+    "failed": "Could not load or save projects. Check storage and permissions.",
+    "import": "Import JSON",
+    "export": "Export JSON",
+    "invalidFile": "Choose a valid project JSON exported by tyutool.",
+    "webRootHint": "Optional. Match firmware by name. Reselect the folder after reloading the page.",
+    "noMatch": "No matching firmware. Check the folder and duplicate file names.",
+    "partialMatch": "Found {n} of {total} files. Check unmatched firmware.",
+    "root": "Project folder",
+    "pick": "Choose folder",
+    "move": "Change folder",
+    "unset": "Unlink",
+    "folderError": "Could not open the folder. Try again.",
+    "rootHint": "Optional. Firmware inside this folder moves with the project. Choose the new folder after moving.",
+    "pickImport": "Choose a local folder for the files below, or select each file later.",
+    "relativeCount": "{n} of {total} firmware files use relative paths. Other paths stay unchanged.",
+    "afterFlash": "Open serial port after flashing",
+    "debugPort": "Debug port",
+    "debugBaud": "Debug baud rate",
+    "samePort": "Use flash port",
+    "followSerial": "Default · {baud}",
+    "navigate": "Show Serial Debug when connected",
+    "noDebugPort": "Flash succeeded. Choose a debug port in the project.",
+    "debugBusy": "Flash succeeded. Serial is busy, so {port} was not opened.",
+    "debugFailed": "Flash succeeded. Could not open {port}. Check the connection in Serial Debug.",
+    "debugOpened": "Flash succeeded. Connected to {port} · {baud}",
+    "transfer": "JSON retains relative paths only. Local folders, commands and automatic connection settings are excluded.",
+    "flash": "Firmware flashing",
+    "serial": "Serial debug",
+    "follow": "Chip default",
+    "none": "Not selected",
+    "segments": "{n} segments",
+    "last": "Last used",
+    "close": "Close",
+    "favorite": "Favorite commands",
+    "loading": "Loading settings…"
+  },
   "common": {
     "closeDialog": "Close",
     "copy": "Copy",
@@ -306,6 +366,39 @@
     "browse": "Browse…",
     "fwHint": "Use “Browse” to select a firmware file.",
     "flashRange": "Flash address range",
+    "plan": {
+      "title": "Flash address map",
+      "used": "Planned {used} / {total}",
+      "valid": "Checks passed",
+      "pending": "Select firmware",
+      "error": "Blocked",
+      "warning": "Review",
+      "checking": "Checking segment {n}…",
+      "unreadableSegments": "Cannot read segments {segments}. Select their files again.",
+      "unreadable": "Cannot read segment {n}. Select its file again.",
+      "settingsChanged": "Flash settings changed. Review the firmware and addresses before retrying.",
+      "changed": "Segment {n} changed. Flashing stopped. Select the file again and review its address.",
+      "invalid": "Invalid address in segment {n}.",
+      "empty": "Segment {n} is empty. Select another file.",
+      "short": "Segment {n} is too small. Set its end to at least {end}.",
+      "overflow": "Segment {n} exceeds Flash capacity. Maximum end address is {limit}.",
+      "overlap": "Segments {first} and {second} overlap by {size} at {start}. Adjust the start address.",
+      "sector": "Segments {first} and {second} share an erase sector at {start}. Separate them at a 4 KiB boundary.",
+      "single": "GD32VW553 supports one image per operation.",
+      "alignment": "Align the start of segment {n} to 4 KiB.",
+      "reserved": "Segment {n} may overwrite device data from {start}, including credentials or calibration.",
+      "mismatch": "Segment {n} appears to target {target}. The selected chip is {chip}.",
+      "confirm": "Review before flashing",
+      "proceed": "Flash anyway",
+      "gap": "Outside this write",
+      "protected": "Device data",
+      "packaged": "Estimated from input files. The plugin checks final ranges after packaging.",
+      "detail": "Segment details and SHA-256",
+      "focus": "Go to segment {n}",
+      "fit": "Fit end to file size",
+      "collapse": "Collapse map",
+      "expand": "Expand map"
+    },
     "flashSegmentsTitle": "Flash segments",
     "addrStart": "Start address",
     "addrEnd": "End address",
@@ -315,6 +408,7 @@
     "eraseAdvancedHint": "Applies a preset erase range for the selected chip platform into the fields above; ranges differ by chip—verify against your hardware docs.",
     "eraseAuthInfo": "Erase authorization data",
     "eraseFullChipNoRf": "Full chip erase (RF flag preserved)",
+    "eraseFirmwarePreserveDeviceData": "Erase firmware (preserve device data)",
     "eraseFullChip": "Full chip erase",
     "readFile": "Save file",
     "readFileHint": "Use 'Browse' to specify where to save the read data.",
@@ -329,7 +423,7 @@
     "btnReading": "Reading…",
     "uuid": "UUID",
     "authBaud": "Auth baud rate",
-    "uuidPh": "20-character device UUID",
+    "uuidPh": "16- or 20-character device UUID",
     "authKey": "AuthKey",
     "authKeyPh": "32-character AuthKey",
     "copyCredentials": "Copy UUID & AuthKey",
@@ -389,11 +483,12 @@
       "selectReadFileNameLog": "Error: no file name entered.",
       "fillAuth": "Please enter UUID and AuthKey.",
       "fillAuthLog": "Error: UUID and AuthKey are required for authorization.",
-      "authUuidLen": "UUID must be exactly 20 characters.",
+      "authUuidLen": "UUID must be 16 or 20 characters.",
       "authKeyLen": "AuthKey must be exactly 32 characters.",
       "authorizeOfficialOnly": "tyutool does not write authorization over the BootROM flash protocol. Follow the TuyaOpen guide: use auth / auth-read in tos.py monitor, or edit tuya_config.h and rebuild. See the “Device authorization” page on tuyaopen.ai.",
       "addrInvalid": "Start and end addresses must be valid hexadecimal (optional 0x prefix).",
       "startAfterEnd": "Start address cannot be greater than end address.",
+      "addrExceedsFlash": "End address exceeds the flash capacity ({limit}).",
       "verifyFailed": "Flash verification failed: what was written to the chip does not match the firmware file. The write itself reported success, which usually means an unreliable link — lower the baud rate and flash again.",
       "checksumLog": "Error: checksum does not match device report.",
       "portAccessDenied": "Could not open the serial port: access was denied. Usually another program is using the port (including tyutool Serial Debug), or the current process lacks permission. Close the program using the port and try again.",
@@ -577,6 +672,75 @@
     "segmentSummary": "File: {size} · Range: {range} bytes",
     "sizeUnknown": "not measured",
     "byteCount": "{count} bytes",
+    "diagnosis": {
+      "capacity": {
+        "title": "Image exceeds the available space",
+        "advice": "Compare the original error with the device capacity, partition size and segment addresses. Choose an image that fits."
+      },
+      "usb": {
+        "title": "USB download device not found",
+        "advice": "Check the USB data cable and enter download mode. In a virtual machine, confirm that the USB device is attached to the guest."
+      },
+      "stage": "Last stage · {phase}",
+      "segment": "Segment {current}/{total}",
+      "original": "Original error",
+      "port": {
+        "title": "Port unavailable",
+        "advice": "Reconnect the device and refresh the port list. Select the flashing port and close other apps using it."
+      },
+      "access": {
+        "title": "Serial access denied",
+        "advice": "Disconnect the serial debugger and close other serial tools. If access is still denied, check your account’s port permissions."
+      },
+      "firmware": {
+        "title": "Firmware unavailable",
+        "advice": "Check that the file exists and is nonempty. Select it again and confirm the segment addresses."
+      },
+      "chip": {
+        "title": "Chip mismatch",
+        "advice": "Check the chip on the board and the firmware target, then select the matching chip."
+      },
+      "config": {
+        "title": "Invalid flash settings",
+        "advice": "Check the original error for the affected field. Verify the chip, firmware and segment addresses."
+      },
+      "loader": {
+        "title": "RAM loader unavailable",
+        "advice": "Check your connection and download source. For offline use, check the local loader model and version."
+      },
+      "ram": {
+        "title": "RAM loader interrupted",
+        "advice": "Check the chip model, power and cable, then put the device back into download mode."
+      },
+      "baud": {
+        "title": "No reply after baud change",
+        "advice": "Retry at a lower baud rate. If the device still does not reply, try a shorter data cable."
+      },
+      "handshake": {
+        "title": "Download handshake failed",
+        "advice": "Check the flashing port and chip model. Follow the board instructions to enter download mode, then retry."
+      },
+      "erase": {
+        "title": "Erase verification failed",
+        "advice": "Check the erase range, write protection and power supply. Avoid a full erase to preserve device data."
+      },
+      "verify": {
+        "title": "Flash verification failed",
+        "advice": "Verify the image and write address. Check power and cabling. For serial connections, retry at a lower baud rate."
+      },
+      "transfer": {
+        "title": "Data integrity error",
+        "advice": "Check cables, connectors and power. For serial connections, retry at a lower baud rate."
+      },
+      "timeout": {
+        "title": "Response timed out",
+        "advice": "Check for a disconnect or unexpected reset and verify power. For serial connections, retry at a lower baud rate."
+      },
+      "unknown": {
+        "title": "Cause unclear",
+        "advice": "Check the last successful step in the output log and review any original error details."
+      }
+    },
     "result": {
       "success": "Operation complete",
       "error": "Operation failed",
@@ -593,9 +757,40 @@
       "expandPaths": "Show full paths",
       "collapsePaths": "Collapse paths",
       "copyPath": "Copy output path"
-    }
+    },
+    "expandLog": "Expand log",
+    "restoreLog": "Restore layout",
+    "resizeLog": "Resize log panel"
   },
   "serialDebug": {
+    "tools": {
+      "offline": "Serial service disconnected or timed out. Reconnect to continue.",
+      "unconfirmed": "Write not confirmed. Check the device before retrying.",
+      "ending": "Line ending",
+      "options": "Send options",
+      "stop": "Stop timer",
+      "interval": "Interval",
+      "repeat": "Repeat send",
+      "crc": "Append CRC-16/MODBUS",
+      "pause": "Pause display",
+      "raw": "Save raw RX bytes",
+      "noRaw": "No RX bytes available or raw data missing.",
+      "reconnect": "Auto-reconnect",
+      "retrying": "Reconnecting",
+      "aux": "Second port",
+      "busy": "Port busy",
+      "more": "Device actions",
+      "failed": "Incomplete archive",
+      "schedule": "Schedule send",
+      "once": "Send once after delay",
+      "count": "Cycles (0 unlimited)",
+      "badDelay": "Enter a whole number from 100 to 3600000 ms.",
+      "badCount": "Enter zero or a positive whole number.",
+      "waiting": "Send once after {ms} ms",
+      "running": "Interval {ms} ms · Sent {n} / {total}",
+      "choose": "Choose a quick command",
+      "approve": "Approve this schedule, including every repeat"
+    },
     "tool": "Tool",
     "pageTitle": "Serial Debug",
     "introLead": "Realtime terminal.",
@@ -637,7 +832,7 @@
     },
     "send": {
       "inputLabel": "Data to send",
-      "invalidHex": "Enter at least one complete Hex byte.",
+      "invalidHex": "Enter complete Hex bytes, e.g. 55 AA or 0x55, 0xAA.",
       "failed": "Send failed: {msg}. Your input was kept. Try sending again.",
       "placeholder": "Type to send…",
       "sendBtn": "Send",
@@ -678,6 +873,8 @@
       "failed": "Could not search the session: {msg}"
     },
     "log": {
+      "sessionReplaced": "The server reconnected with a new archive. History and exports start here.",
+      "filterRestoreFailed": "Could not restore filter “{keyword}”. {error}",
       "archiveCapped": "[tyutool] The session archive reached its {mib} MiB limit. Lines from here on are shown live but not archived, so history, filters and export stop at this point.",
       "chunksDropped": "[tyutool] {bytes} bytes of device output were lost here: tyutool could not keep up with the port. The lines before and after this notice are not continuous. Lower the baud rate or reduce device-side logging.",
       "waitingData": "Waiting for data…",
@@ -690,7 +887,7 @@
       "disconnected": "Port lost",
       "disconnectedWith": "Port lost: {reason}",
       "saveLog": "Save log",
-      "exportCancelled": "Export stopped because the log session changed. Data already written to the file remains there.",
+      "exportCancelled": "Export stopped because the log session changed.",
       "loadingOlderMatches": "Loading…",
       "scrollForOlderMatches": "Scroll up for older matches",
       "backToLive": "Back to live",
@@ -765,6 +962,26 @@
       "openFailedWith": "Open failed: {msg}",
       "sendFailed": "Send failed: {msg}",
       "portDenied": "Port is busy; open cancelled"
+    },
+    "quick": {
+      "title": "Quick commands",
+      "group": "Group",
+      "all": "All groups",
+      "target": "Send to",
+      "main": "Main",
+      "add": "Add command",
+      "collapse": "Collapse quick commands",
+      "empty": "Add a command or mark a send history entry as a favorite.",
+      "edit": "Edit command",
+      "confirm": "Confirm before sending",
+      "payload": "Command data",
+      "before": "Move earlier",
+      "after": "Move later",
+      "copy": "Copy as new",
+      "save": "Save",
+      "sent": "Sent to {port}",
+      "failed": "Send failed. Check the port connection.",
+      "duplicate": "A favorite already has these data and settings."
     },
     "history": {
       "search": "Search commands or names…",
@@ -1026,6 +1243,9 @@
       "confirm": "I Have Read and Understood, Continue",
       "cancel": "Go Back"
     }
+  },
+  "devices": {
+    "mismatch": "The saved device is missing or ambiguous. Check the device or reselect a port."
   },
   "toolbox": {
     "section": "TOOLS",

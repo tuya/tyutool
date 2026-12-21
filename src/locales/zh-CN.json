@@ -1,4 +1,64 @@
 {
+  "projects": {
+    "wsl": "WSL 路径",
+    "wslUnavailable": "请检查 WSL 发行版和固件路径，启动发行版后重试。",
+    "retry": "重新检查",
+    "title": "项目配置",
+    "free": "自由模式",
+    "freeHint": "自动保留上次使用的配置",
+    "current": "当前",
+    "search": "搜索项目或芯片",
+    "empty": "没有匹配的项目",
+    "create": "另存为项目",
+    "edit": "编辑项目",
+    "delete": "删除项目",
+    "remove": "删除「{name}」的本地配置？不会删除固件文件。删除当前项目后将回到自由模式。",
+    "name": "项目名称",
+    "note": "备注（可选）",
+    "invalid": "请输入不重复的项目名称。",
+    "apply": "切换项目",
+    "back": "切回自由模式",
+    "save": "保存",
+    "use": "保存并使用",
+    "auto": "修改自动保存，切换后不会自动连接或烧录。",
+    "private": "项目只保存配置和收藏指令，不保存授权信息和收发历史。",
+    "busy": "请先结束当前任务、关闭串口并等待文件检查完成。",
+    "failed": "项目读写失败，请检查存储空间和权限。",
+    "import": "导入 JSON",
+    "export": "导出 JSON",
+    "invalidFile": "项目文件无效，请选择 tyutool 导出的 JSON。",
+    "webRootHint": "可选。选择固件所在目录，按文件名匹配。刷新页面后需重新选择目录。",
+    "noMatch": "未找到匹配的固件，请检查目录和同名文件。",
+    "partialMatch": "已找到 {n} / {total} 个文件，请核对未匹配的固件。",
+    "root": "项目目录",
+    "pick": "选择目录",
+    "move": "更换目录",
+    "unset": "取消关联",
+    "folderError": "无法打开目录，请重试。",
+    "rootHint": "可选。自动记住目录内的固件位置，移动项目后只需更换目录。",
+    "pickImport": "选择本机项目目录，匹配下列固件。也可以稍后手动选择文件。",
+    "relativeCount": "{n} / {total} 个固件使用相对路径。目录外的文件保留原路径。",
+    "afterFlash": "烧录成功后打开串口",
+    "debugPort": "调试串口",
+    "debugBaud": "调试波特率",
+    "samePort": "使用烧录串口",
+    "followSerial": "默认 {baud}",
+    "navigate": "连接后切换到串口调试页",
+    "noDebugPort": "烧录成功。请在项目中指定调试串口。",
+    "debugBusy": "烧录成功。串口正在使用，未切换到 {port}。",
+    "debugFailed": "烧录成功。未能打开 {port}，请在串口调试页检查连接。",
+    "debugOpened": "烧录成功，已连接 {port} · {baud}",
+    "transfer": "导出的 JSON 只保留相对路径，不含本机目录、指令和自动连接设置。",
+    "flash": "固件烧录",
+    "serial": "串口调试",
+    "follow": "跟随芯片",
+    "none": "未选择",
+    "segments": "{n} 个分段",
+    "last": "上次使用",
+    "close": "关闭",
+    "favorite": "收藏指令",
+    "loading": "正在载入配置…"
+  },
   "common": {
     "closeDialog": "关闭",
     "copy": "复制",
@@ -306,6 +366,39 @@
     "browse": "浏览…",
     "fwHint": "通过「浏览」选择固件文件。",
     "flashRange": "烧录地址范围",
+    "plan": {
+      "title": "Flash 地址分布",
+      "used": "计划写入 {used} / {total}",
+      "valid": "检查通过",
+      "pending": "等待选择固件",
+      "error": "无法烧录",
+      "warning": "请核对",
+      "checking": "正在检查第 {n} 段固件…",
+      "unreadableSegments": "第 {segments} 段固件不可读，请重新选择文件。",
+      "unreadable": "第 {n} 段固件不可读，请重新选择文件。",
+      "settingsChanged": "烧录配置已更改，请核对固件和地址后重试。",
+      "changed": "第 {n} 段固件已更改，已停止烧录。请重新选择文件并核对地址。",
+      "invalid": "第 {n} 段地址无效。",
+      "empty": "第 {n} 段固件为空，请重新选择文件。",
+      "short": "第 {n} 段空间不足，结束地址至少应为 {end}。",
+      "overflow": "第 {n} 段超出 Flash 范围，结束地址上限为 {limit}。",
+      "overlap": "第 {first} 段与第 {second} 段从 {start} 起重叠 {size}，请调整起始地址。",
+      "sector": "第 {first} 段与第 {second} 段共用 {start} 所在的擦除扇区，请按 4 KiB 分开。",
+      "single": "GD32VW553 每次只能烧录一个固件。",
+      "alignment": "第 {n} 段起始地址须按 4 KiB 对齐。",
+      "reserved": "第 {n} 段可能覆盖 {start} 起的设备数据，包括授权或校准信息。",
+      "mismatch": "第 {n} 段镜像头标识为 {target}，当前选择的是 {chip}。",
+      "confirm": "烧录前请确认风险",
+      "proceed": "确认继续烧录",
+      "gap": "本次未写入",
+      "protected": "设备数据区",
+      "packaged": "按原文件估算，实际范围由芯片插件打包后校验。",
+      "detail": "分段详情与 SHA-256",
+      "focus": "定位第 {n} 段",
+      "fit": "按文件大小修正结束地址",
+      "collapse": "折叠分布图",
+      "expand": "展开分布图"
+    },
     "flashSegmentsTitle": "烧录分段",
     "addrStart": "起始地址",
     "addrEnd": "结束地址",
@@ -315,6 +408,7 @@
     "eraseAdvancedHint": "按当前「芯片平台」将预设擦除范围填入上方起止地址；不同芯片范围不同，请与硬件文档核对。",
     "eraseAuthInfo": "擦除授权信息",
     "eraseFullChipNoRf": "芯片全擦（不包含 RF 标志）",
+    "eraseFirmwarePreserveDeviceData": "擦除固件（保留设备数据）",
     "eraseFullChip": "芯片全擦",
     "readFile": "保存文件",
     "readFileHint": "通过「浏览」指定读取后保存的文件路径。",
@@ -329,7 +423,7 @@
     "btnReading": "读取中…",
     "uuid": "UUID",
     "authBaud": "授权波特率",
-    "uuidPh": "20 位设备 UUID",
+    "uuidPh": "16 或 20 位设备 UUID",
     "authKey": "AuthKey",
     "authKeyPh": "32 位 AuthKey",
     "copyCredentials": "复制 UUID & AuthKey",
@@ -389,11 +483,12 @@
       "selectReadFileNameLog": "错误：读取前未填写文件名称。",
       "fillAuth": "请填写 UUID 与 AuthKey。",
       "fillAuthLog": "错误：授权前需填写 UUID 与 AuthKey。",
-      "authUuidLen": "UUID 须为 20 个字符（当前长度不符）。",
+      "authUuidLen": "UUID 须为 16 或 20 个字符。",
       "authKeyLen": "AuthKey 须为 32 个字符（当前长度不符）。",
       "authorizeOfficialOnly": "tyutool 不在 BootROM 烧录协议中写入授权。请按 TuyaOpen 文档使用 tos.py monitor 的 auth / auth-read，或修改 tuya_config.h 后重新编译烧录。详见 tuyaopen.ai 文档《设备授权》。",
       "addrInvalid": "起始地址与结束地址须为有效十六进制（可带 0x 前缀）。",
       "startAfterEnd": "起始地址不能大于结束地址。",
+      "addrExceedsFlash": "结束地址超出 Flash 容量（{limit}）。",
       "verifyFailed": "烧录校验失败：写入芯片的数据与固件文件不一致。写入过程本身报告成功，这通常说明串口链路不稳定——请降低波特率后重新烧录。",
       "checksumLog": "错误：校验和与设备报告不一致。",
       "portAccessDenied": "无法打开串口：系统拒绝访问。通常是该串口已被其他程序占用（例如 tyutool 的串口调试）或当前权限不足。请关闭占用串口的程序后重试。",
@@ -577,6 +672,75 @@
     "segmentSummary": "文件：{size} · 范围：{range} 字节",
     "sizeUnknown": "尚未测量",
     "byteCount": "{count} 字节",
+    "diagnosis": {
+      "capacity": {
+        "title": "固件超出可写范围",
+        "advice": "根据原始错误核对设备实际容量、分区大小和分段起始地址，选择能放入目标区域的固件。"
+      },
+      "usb": {
+        "title": "未找到 USB 下载设备",
+        "advice": "检查 USB 数据线，让设备进入下载模式。使用虚拟机时，请确认 USB 设备已连接到虚拟机。"
+      },
+      "stage": "最后阶段 · {phase}",
+      "segment": "第 {current}/{total} 段",
+      "original": "原始错误",
+      "port": {
+        "title": "串口不可用",
+        "advice": "重新连接设备，刷新串口列表。确认选中烧录口，并关闭占用该端口的程序。"
+      },
+      "access": {
+        "title": "串口访问受限",
+        "advice": "先断开串口调试并关闭其他串口工具。若仍无法打开，请检查当前用户的串口权限。"
+      },
+      "firmware": {
+        "title": "固件文件无法读取",
+        "advice": "确认文件仍在原位置且非空，重新选择固件并核对分段地址。"
+      },
+      "chip": {
+        "title": "芯片型号不匹配",
+        "advice": "核对板上的芯片型号和固件目标平台，再选择对应的芯片。"
+      },
+      "config": {
+        "title": "烧录参数无效",
+        "advice": "展开原始错误查看具体参数，核对芯片、固件和各段的起止地址。"
+      },
+      "loader": {
+        "title": "引导固件获取失败",
+        "advice": "检查网络和下载源。离线使用时，请核对本地引导固件的型号和版本。"
+      },
+      "ram": {
+        "title": "引导固件加载中断",
+        "advice": "核对芯片型号，检查供电和线缆，再让设备重新进入下载模式。"
+      },
+      "baud": {
+        "title": "切换波特率后无响应",
+        "advice": "选择较低的烧录波特率后重试。若仍无响应，请换用较短的数据线。"
+      },
+      "handshake": {
+        "title": "下载握手未完成",
+        "advice": "核对烧录串口和芯片型号。按开发板说明进入下载模式，再重试。"
+      },
+      "erase": {
+        "title": "擦除校验未通过",
+        "advice": "核对擦除范围和写保护状态，确认供电稳定。请勿直接整片擦除，以免丢失设备数据。"
+      },
+      "verify": {
+        "title": "写入数据校验未通过",
+        "advice": "核对固件与写入地址，检查供电和线缆。使用串口时可降低波特率后重试。"
+      },
+      "transfer": {
+        "title": "通信数据校验异常",
+        "advice": "检查线缆与接头，确认设备供电稳定。使用串口时可降低波特率后重试。"
+      },
+      "timeout": {
+        "title": "等待响应超时",
+        "advice": "检查设备是否掉线或重启，确认供电稳定。使用串口时可降低波特率后重试。"
+      },
+      "unknown": {
+        "title": "暂时无法确定原因",
+        "advice": "请查看输出日志中最后成功的步骤，结合原始错误排查。"
+      }
+    },
     "result": {
       "success": "操作已完成",
       "error": "操作失败",
@@ -593,9 +757,40 @@
       "expandPaths": "展开完整路径",
       "collapsePaths": "收起路径",
       "copyPath": "复制输出路径"
-    }
+    },
+    "expandLog": "展开日志",
+    "restoreLog": "还原布局",
+    "resizeLog": "调整日志宽度"
   },
   "serialDebug": {
+    "tools": {
+      "offline": "串口服务已断开或超时，请重新连接。",
+      "unconfirmed": "未确认写入结果，重试前请检查设备。",
+      "ending": "换行符",
+      "options": "发送选项",
+      "stop": "停止定时",
+      "interval": "间隔",
+      "repeat": "循环发送",
+      "crc": "追加 CRC-16/MODBUS",
+      "pause": "暂停显示",
+      "raw": "保存接收原始数据",
+      "noRaw": "没有可用的接收字节或原始数据缺失。",
+      "reconnect": "自动重连",
+      "retrying": "重连中",
+      "aux": "第二串口",
+      "busy": "串口已占用",
+      "more": "设备操作",
+      "failed": "归档数据不完整",
+      "schedule": "定时发送",
+      "once": "延时单次",
+      "count": "循环次数（0 不限）",
+      "badDelay": "请输入 100 至 3600000 毫秒的整数",
+      "badCount": "循环次数需为非负整数",
+      "waiting": "{ms} ms 后发送一次",
+      "running": "间隔 {ms} ms · 已发送 {n} / {total}",
+      "choose": "选择快捷指令",
+      "approve": "确认执行本次定时任务，循环时不再逐次确认"
+    },
     "tool": "工具",
     "pageTitle": "串口调试",
     "introLead": "实时终端。",
@@ -637,7 +832,7 @@
     },
     "send": {
       "inputLabel": "发送内容",
-      "invalidHex": "请输入至少一个完整的十六进制字节。",
+      "invalidHex": "请输入完整的十六进制字节，例如 55 AA 或 0x55, 0xAA。",
       "failed": "发送失败：{msg}。已保留输入内容，请重试。",
       "placeholder": "输入内容…",
       "sendBtn": "发送",
@@ -678,6 +873,8 @@
       "failed": "无法搜索整个会话：{msg}"
     },
     "log": {
+      "sessionReplaced": "服务已重新连接，历史记录和导出从新会话开始。",
+      "filterRestoreFailed": "无法恢复过滤器“{keyword}”。{error}",
       "archiveCapped": "[tyutool] 会话归档已达到 {mib} MiB 上限，之后的日志仅实时显示、不再归档，历史、筛选和导出到此为止。",
       "chunksDropped": "[tyutool] 此处丢失了 {bytes} 字节设备输出：tyutool 处理速度跟不上串口。本行前后的日志并不连续。请降低波特率，或减少设备侧日志输出。",
       "waitingData": "等待数据…",
@@ -690,7 +887,7 @@
       "disconnected": "端口丢失",
       "disconnectedWith": "端口丢失: {reason}",
       "saveLog": "保存日志",
-      "exportCancelled": "日志会话已更改，导出已停止。已写入文件的数据会保留。",
+      "exportCancelled": "日志会话已更改，导出已停止。",
       "loadingOlderMatches": "加载中…",
       "scrollForOlderMatches": "上滑加载更早的匹配",
       "backToLive": "回到实时",
@@ -765,6 +962,26 @@
       "openFailedWith": "打开失败: {msg}",
       "sendFailed": "发送失败: {msg}",
       "portDenied": "当前端口被占用，本次未打开"
+    },
+    "quick": {
+      "title": "快捷指令",
+      "group": "分组",
+      "all": "全部分组",
+      "target": "发送至",
+      "main": "主串口",
+      "add": "添加指令",
+      "collapse": "收起快捷指令",
+      "empty": "添加指令，或在发送历史中收藏常用命令。",
+      "edit": "编辑指令",
+      "confirm": "发送前确认",
+      "payload": "指令内容",
+      "before": "前移",
+      "after": "后移",
+      "copy": "复制为新指令",
+      "save": "保存",
+      "sent": "已发送至 {port}",
+      "failed": "发送失败，请检查串口连接。",
+      "duplicate": "相同内容和发送参数的指令已收藏。"
     },
     "history": {
       "search": "搜索命令内容或名称…",
@@ -1026,6 +1243,9 @@
       "confirm": "我已阅读，继续",
       "cancel": "返回"
     }
+  },
+  "devices": {
+    "mismatch": "项目记忆的设备未连接或身份不唯一，请检查设备或重新选择串口。"
   },
   "toolbox": {
     "section": "工具",

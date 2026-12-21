@@ -65,6 +65,7 @@
       </div>
 
       <h2 id="reset">3. Device reset</h2>
+      <p>Open <strong>Device actions</strong> in the connection bar to reboot the device or change the control port.</p>
       <p>Serial Debug can reset the device via the <strong>DTR / RTS</strong> lines, so you can reboot it and re-watch the boot log without unplugging anything.</p>
       <ul>
         <li><strong>Reset the session port</strong>: pulls a DTR/RTS reset sequence on the currently connected port.</li>
@@ -100,11 +101,17 @@
       <p>Scrolling up in the live window also pauses following and retains a reading snapshot bounded by the display-window limit. It survives page navigation; reducing the window limit trims the snapshot. Returning to the bottom resumes the latest content.</p>
       <p><kbd>Ctrl</kbd> + <kbd>F</kbd> searches the loaded window; <strong>Search whole session</strong> searches archived content. In filter results, <strong>View context</strong> opens surrounding session lines. <strong>Back to results</strong> restores the previous results and position.</p>
 
+      <h3>Pause, export and a second port</h3>
+      <p>Pause freezes the display while reception continues. Click the badge with the new line count to resume. The footer shows primary RX/TX totals and bytes per second. Clearing the log resets the totals. Choose RX/TX display and send modes independently.</p>
+      <p>In All, Save log includes unterminated TX and RX text. <strong>RX.bin</strong> exports archived receive bytes including original line endings and binary data. Neither export can recover data lost after the archive limit.</p>
+      <p>Auto-reconnect is off by default. If enabled, an unexpected disconnect triggers retries on the same primary port path when available. Check that the same device is attached. Open <strong>Second port</strong> to choose another port, baud rate and text or Hex mode before connecting. It uses the primary data bits, stop bits, parity and text line ending. Its separate console retains the latest 16,384 characters and stays connected when collapsed. Use Close to release it. Primary exports exclude this console.</p>
+
       <h2 id="send-bar">5. Send bar</h2>
       <p>The bottom send bar is for <strong>actively sending data</strong> to the device:</p>
       <ul>
         <li><strong>ASCII or Hex mode</strong>: ASCII mode sends as text; Hex mode sends as hexadecimal bytes (for binary commands).</li>
-        <li><strong>Optional <code>\r\n</code></strong>: choose whether to append a CR/LF on send, per the target device's protocol.</li>
+        <li>Choose no ending, CR, LF or CRLF for text. Hex accepts <code>55 AA</code>, <code>55AA</code> and <code>0x55, 0xAA</code>. Check the preview before sending. Incomplete bytes and malformed input block the entire frame.</li>
+        <li>Open <strong>Commands</strong> to fill a favorite or append CRC-16/MODBUS in Hex mode, low byte first. Repeat sends immediately, then waits 100 to 3,600,000 ms after each successful write. Editing the command, changing modes, leaving the page, disconnecting or a failed send stops repetition.</li>
         <li><strong>Enter to send</strong>: press <kbd>Enter</kbd> to send the current input. Enter used to confirm input-method composition does not send.</li>
         <li><strong>Input retention</strong>: input clears only after a successful send. Invalid Hex or a send failure keeps your draft and shows an inline error; edits made while sending are also preserved.</li>
         <li><strong>Send history</strong>: keeps the latest <strong>100 commands</strong> plus up to <strong>50 favorites</strong>. Search by content or name, preview the full command, name it, favorite it, or delete one entry. Commands persist across restarts.</li>

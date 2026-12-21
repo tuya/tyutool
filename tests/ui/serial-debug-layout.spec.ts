@@ -227,15 +227,19 @@ test("UI-08 flash prerequisites and authorization field errors stay near the con
     .getAttribute("aria-describedby");
   expect(errorId).toBeTruthy();
   await expect(page.locator(`[id="${errorId}"]`)).toContainText(
-    "UUID must be exactly 20 characters.",
+    "UUID must be 16 or 20 characters.",
   );
   await expect(
     page.getByRole("button", { name: "Start authorization", exact: true }),
   ).toBeDisabled();
-  await page.locator("#auth-uuid").fill("u".repeat(20));
-  await expect(
-    page.getByRole("button", { name: "Start authorization", exact: true }),
-  ).toBeEnabled();
+  const authorize = page.getByRole("button", {
+    name: "Start authorization",
+    exact: true,
+  });
+  for (const length of [16, 20]) {
+    await page.locator("#auth-uuid").fill("u".repeat(length));
+    await expect(authorize).toBeEnabled();
+  }
 });
 
 test.describe("UI-09 primary button text contrast", () => {
@@ -263,7 +267,11 @@ test.describe("UI-09 primary button text contrast", () => {
           /* @vite-ignore */ "/src/stores/" + "flash.ts"
         );
         useSettingsStore().setTheme(theme);
-        useFlashStore().flashSegments[0].firmwarePath = "synthetic.bin";
+        Object.assign(useFlashStore().flashSegments[0], {
+          firmwarePath: "synthetic.bin",
+          endAddr: "0x1000",
+          inspection: { size: 4096, sha256: "synthetic", espId: null },
+        });
       }, theme);
       const button = page.getByRole("button", {
         name: "Start flash",

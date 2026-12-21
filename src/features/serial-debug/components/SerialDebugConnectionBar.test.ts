@@ -61,6 +61,7 @@ vi.mock("@/runtime", () => ({
   getRuntime: () => "web",
 }));
 
+import { serialPortDiscovery } from "@/features/serial-port-indicators/discovery";
 import { wsTransport } from "@/transport/ws-transport";
 import { useFlashStore } from "@/stores/flash";
 import { useSerialDebugStore } from "@/stores/serial-debug";
@@ -117,6 +118,50 @@ describe("SerialDebugConnectionBar reboot target UI", () => {
     );
     return app.mount(host!);
   }
+
+  it("retains the disconnected port when enumeration changes before disconnect", async () => {
+    let changed!: () => void;
+    vi.spyOn(serialPortDiscovery, "subscribe").mockImplementation((cb) => {
+      changed = cb;
+      return () => {};
+    });
+    const open = vi
+      .spyOn(wsTransport, "serialDebugOpen")
+      .mockResolvedValue(undefined);
+    vi.spyOn(wsTransport, "serialDebugClose").mockResolvedValue(undefined);
+    vi.spyOn(wsTransport, "serialDebugAppendSysLine").mockResolvedValue(
+      undefined,
+    );
+    const s = useSerialDebugStore();
+    s.port = "COM4";
+    s.autoReconnect = true;
+    mountComponent();
+    await flush();
+    await s.openPort();
+    vi.mocked(wsTransport.listPorts).mockResolvedValue([
+      { path: "COM3", name: "Flash" },
+    ]);
+    changed();
+    await flush();
+    vi.useFakeTimers();
+    try {
+      open.mock.calls[0][3]("removed");
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(s.retryPort).toBe("COM4");
+      expect(open).toHaveBeenCalledTimes(1);
+      vi.mocked(wsTransport.listPorts).mockResolvedValue([
+        { path: "COM4", name: "Logs" },
+      ]);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(open.mock.calls.map(([cfg]) => cfg.port)).toEqual([
+        "COM4",
+        "COM4",
+      ]);
+      await s.closePort();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it.each([
     { role: undefined, expected: "COM22" },
@@ -340,12 +385,14 @@ describe("SerialDebugConnectionBar reboot target UI", () => {
       )!.disabled,
     ).toBe(true);
   });
-  it("closes the reboot dialog with Escape and restores focus to Change", async () => {
+  it("closes the reboot dialog with Escape and returns focus to the visible device menu", async () => {
     mountComponent();
     await flush();
     const change = [...host!.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("Change"),
     )!;
+    const menu = host!.querySelector("details")!;
+    menu.open = true;
     change.focus();
     change.click();
     await flush();
@@ -360,6 +407,7 @@ describe("SerialDebugConnectionBar reboot target UI", () => {
     );
     await flush();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(document.activeElement).toBe(change);
+    expect(menu.open).toBe(false);
+    expect(document.activeElement).toBe(menu.querySelector("summary"));
   });
 });

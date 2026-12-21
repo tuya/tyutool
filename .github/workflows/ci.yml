@@ -79,6 +79,21 @@ jobs:
           cargo test -p tyutool-core --features ts-rs
           git diff --exit-code -- src/bindings/
 
+  # Excel file sharing and re-locking after a save require native Windows handles.
+  rust-windows:
+    name: Rust (Windows core + Excel)
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: "ci-rust-windows"
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+      - name: Test core including Windows Excel file locks
+        run: cargo test --locked -p tyutool-core --features excel --lib
+
   # ── Tauri backend (src-tauri) ───────────────────────────────────────────────
   # Guards the GUI bridge: path-traversal rejection, credential redaction on the
   # log-export path, and window-layout math all live here. Needs the GTK/WebKit

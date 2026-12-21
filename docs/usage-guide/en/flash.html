@@ -40,6 +40,14 @@
         <figcaption>Top connection bar: serial port, baud, chip selector, status dot</figcaption>
       </figure>
 
+      <h3 id="projects">Free mode and project profiles</h3>
+      <p>Your existing settings stay in <strong>Free mode</strong>. For recurring setups, select the mode or project name in the sidebar and choose <strong>Save as project</strong>. Name the copy to start using it. Free mode and each project save changes independently. The last active setup is restored on startup.</p>
+      <p>Projects store chip and port settings, firmware paths, segment addresses, read and erase settings, serial debug options and favorite commands. UUIDs, AuthKeys and ordinary traffic history are excluded. Finish running tasks and close ports before switching. Preview the ports and segments, then switch without connecting or flashing. Deleting a project removes only its local settings.</p>
+      <p>Select ports before saving a project, or reselect them once in an existing project. Projects follow port changes using the USB adapter serial number, VID/PID and interface information, and block operations when the saved device is missing or replaced. Check the target board if you reuse an adapter. Device identifiers stay on this computer and are excluded from exports.</p>
+      <p><strong>Moving a project.</strong> Choose a project folder in Save as project or Edit project. For example, selecting <code>D:\demo</code> stores an image inside it as <code>./out/app.bin</code>. After moving the folder, choose Change folder and check each segment. External files keep their original paths. Unlinking leaves the files intact.</p>
+      <p><strong>Open serial port after flashing</strong> is off by default. Enable it to connect on a successful flash using the actual flash port and the project's debug baud rate. Choose another port for a separate log cable or enter a baud override. Clear the navigation checkbox to stay on the flash page. Other open connections are left alone.</p>
+      <p>Exported JSON keeps relative paths and excludes local folders, absolute paths, favorite commands, firmware contents and automatic connection settings. Choose your local folder when importing, then check ports and addresses. In a browser, reselect the folder or files after reloading. Pick individual files if duplicate names are ambiguous.</p>
+
       <h2 id="connection">2. Connection bar</h2>
       <p>The connection bar sits at the top of the page and gathers every device-link control:</p>
       <ul>
@@ -64,7 +72,7 @@
           <tr><td><code>esp32p4</code></td><td><code>460800</code></td><td><code>115200</code></td><td>16 MiB</td><td><code>fullChip</code></td></tr>
           <tr><td><code>esp32s3</code></td><td><code>460800</code></td><td><code>115200</code></td><td>16 MiB</td><td><code>fullChip</code></td></tr>
           <tr><td><code>t5ai</code> (alias <code>t5</code>)</td><td><code>921600</code></td><td><code>115200</code></td><td>8 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
-          <tr><td><code>t1</code></td><td><code>921600</code></td><td><code>115200</code></td><td>8 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
+          <tr><td><code>t1</code></td><td><code>921600</code></td><td><code>115200</code></td><td>2 MiB</td><td>Erase firmware (preserve device data)</td></tr>
           <tr><td><code>t3</code></td><td><code>921600</code></td><td><code>115200</code></td><td>4 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
           <tr><td><code>t2</code></td><td><code>921600</code></td><td><code>115200</code></td><td>2 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
           <tr><td><code>bk7231n</code></td><td><code>921600</code></td><td><code>115200</code></td><td>2 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
@@ -96,9 +104,10 @@
       <ul>
         <li>Clicking "add segment" sets the new segment's start to the <strong>previous segment's end</strong>, sparing you the typing.</li>
         <li>When you pick a firmware file for a segment, its end is <strong>auto-computed</strong> as <code>start + file size</code>.</li>
-        <li>The end is <strong>exclusive</strong>. Start and end remain independently editable: changing start does not recalculate end. Each segment shows measured file size and range length; a restored path without a size measurement says "not measured". Invalid addresses have errors next to the affected fields.</li>
+        <li>The end is <strong>exclusive</strong>. Changing the start does not recalculate the end.</li>
       </ul>
-      <p>The Flash button is only enabled when <strong>every segment has a firmware path</strong>; if any segment lacks a path, the button stays disabled.</p>
+      <p>The flash map shows planned writes based on file sizes. Select a block to focus its segment or expand the details to check SHA-256 hashes. Gaps may still contain data on the device.</p>
+      <p>Missing, empty or unreadable files, undersized ranges, writes beyond capacity and shared erase sectors block flashing. Confirm before proceeding if device data may be overwritten or a recognized ESP image targets another chip. The desktop app checks files again before flashing. Select any changed files again.</p>
       <figure class="shot">
         <img src="../assets/images/flash-flash-tab.png" alt="Flash tab: multi-segment table, start/end addresses, Flash button" loading="lazy">
         <figcaption>Flash tab: multi-segment table, start/end addresses, Flash button</figcaption>
@@ -108,12 +117,19 @@
         The most common pattern is "bootloader + app": the first segment writes the bootloader (lower address), the second writes the main app. Doing it in one pass avoids splitting it into two operations and accidentally overwriting the wrong region when you forget to switch addresses in between.
       </div>
 
+      <p>If flashing fails, the result card suggests checks based on the error and the last reported stage. The segment number appears when available. Expand <strong>Original error</strong> for the device or backend message. Review the settings before starting another flash.</p>
+
+      <h3 id="wsl">Using WSL firmware on Windows</h3>
+      <p>Click <strong>Browse</strong> in the target segment. Enter <code>\\wsl.localhost</code> or <code>\\wsl$</code> in the Windows file picker address bar, open your distribution and select the firmware. You can also paste a full path such as <code>\\wsl.localhost\Ubuntu-24.04\home\dev\build\QIO.bin</code> into the file name field.</p>
+      <p>Local projects retain the distribution and full path. If the file is unavailable, flashing is blocked. Start the distribution, confirm the file exists and choose <strong>Check again</strong>. If the saved image has been rebuilt, select it again and check the segment addresses.</p>
+
       <h2 id="erase">5. Erase tab</h2>
       <p>The Erase tab clears flash regions. Two ways to erase:</p>
       <ul>
         <li><strong>By address</strong>: enter start and end addresses (hex); the UI <strong>validates alignment live</strong>.</li>
         <li><strong>Advanced — erase presets</strong>: per-chip predefined ranges, as shown in the <a href="#chip">chip manifest table</a> above (<code>authInfo</code> / <code>fullChipNoRf</code> / <code>fullChip</code> — not every chip has all of them).</li>
       </ul>
+      <p>The T1 firmware erase preset ends at <code>0x001D8000</code> (exclusive), before the known key-value storage and RF calibration regions. To erase T1 authorization data, use a range from the module's firmware partition table.</p>
       <p>Erase preset kinds:</p>
       <table>
         <thead><tr><th>Preset kind</th><th>Meaning</th></tr></thead>
@@ -172,6 +188,7 @@
       </figure>
 
       <h2 id="progress">8. Progress &amp; log</h2>
+      <p>Drag the divider between operations and logs, or focus it with Tab and use the arrow keys. Double-click to reset the width. Use the arrow next to the log title to expand or restore the panel.</p>
       <p>The right side of the page is a persistent <strong>progress + log</strong> panel:</p>
       <ul>
         <li><strong>Per-phase progress bar</strong>: shows progress per operation phase (phase); each phase has its own <strong>theme color</strong> and current <strong>percentage</strong>; phases with no predictable progress show an <strong>indeterminate</strong> state.</li>

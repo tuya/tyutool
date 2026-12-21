@@ -31,7 +31,7 @@ use crate::{detect_install_type, SESSION_ID};
 
 /// Registry of filesystem paths the renderer may write to.
 ///
-/// `write_text_file` / `append_text_file` are arbitrary-path write primitives
+/// `begin_serial_export` / `append_text_file` are arbitrary-path write primitives
 /// reachable from the renderer. Without a gate, a compromised renderer / XSS
 /// could overwrite arbitrary files (`~/.bashrc`, startup scripts, ...). The
 /// legitimate callers all write to paths the user picked via a Tauri dialog
@@ -146,21 +146,127 @@ pub(crate) fn register_dialog_path(
     Ok(())
 }
 
+/// The single serial console runs one save dialog at a time. Starting a new
+/// export drops an abandoned temporary file after a renderer reload.
+#[derive(Default)]
+pub(crate) struct SerialExport(StdMutex<Option<PendingExport>>);
+
+struct PendingExport {
+    id: String,
+    target: std::path::PathBuf,
+    file: tempfile::NamedTempFile,
+}
+
+impl SerialExport {
+    fn begin(&self, target: std::path::PathBuf) -> Result<String, String> {
+        let parent = target.parent().ok_or("missing export directory")?;
+        let file = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+        let id = file
+            .path()
+            .file_name()
+            .ok_or("missing export name")?
+            .to_string_lossy()
+            .into_owned();
+        *self.0.lock().map_err(|e| e.to_string())? = Some(PendingExport {
+            id: id.clone(),
+            target,
+            file,
+        });
+        Ok(id)
+    }
+
+    fn write(&self, id: &str, bytes: &[u8]) -> Result<(), String> {
+        use std::io::Write;
+        let mut slot = self.0.lock().map_err(|e| e.to_string())?;
+        let export = slot.as_mut().filter(|e| e.id == id).ok_or("stale export")?;
+        export.file.write_all(bytes).map_err(|e| e.to_string())
+    }
+
+    fn finish(&self, id: &str, commit: bool) -> Result<(), String> {
+        let mut slot = self.0.lock().map_err(|e| e.to_string())?;
+        let export = slot.take_if(|e| e.id == id).ok_or("stale export")?;
+        if commit {
+            export
+                .file
+                .as_file()
+                .sync_all()
+                .map_err(|e| e.to_string())?;
+            export
+                .file
+                .persist(export.target)
+                .map_err(|e| e.error.to_string())?;
+        }
+        Ok(())
+    }
+}
+
 #[tauri::command]
-pub(crate) fn write_text_file(
+pub(crate) fn begin_serial_export(
     path: String,
-    content: String,
     registry: State<'_, DialogPathRegistry>,
-) -> Result<(), String> {
-    let p = std::path::Path::new(&path);
-    if !registry.is_authorized(p) {
-        log::warn!(
-            "[DialogPath] write_text_file rejected unauthorized path: {}",
-            p.display()
-        );
+    export: State<'_, SerialExport>,
+) -> Result<String, String> {
+    let target = std::path::PathBuf::from(path);
+    if !registry.is_authorized(&target) {
         return Err("path is not authorized for writing".into());
     }
-    std::fs::write(p, content.as_bytes()).map_err(|e| e.to_string())
+    export.begin(target)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+pub(crate) enum SerialExportChunk {
+    Text(String),
+    Bytes(Vec<u8>),
+}
+
+#[tauri::command]
+pub(crate) fn write_serial_export(
+    id: String,
+    chunk: SerialExportChunk,
+    export: State<'_, SerialExport>,
+) -> Result<(), String> {
+    match chunk {
+        SerialExportChunk::Text(text) => export.write(&id, text.as_bytes()),
+        SerialExportChunk::Bytes(bytes) => export.write(&id, &bytes),
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn finish_serial_export(
+    id: String,
+    commit: bool,
+    app: AppHandle,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<SerialExport>().finish(&id, commit))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod serial_export_tests {
+    use super::SerialExport;
+
+    #[test]
+    fn replace_only_after_complete_and_ignore_stale_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rx.bin");
+        std::fs::write(&path, b"old").unwrap();
+        let state = SerialExport::default();
+        let cancelled = state.begin(path.clone()).unwrap();
+        state.write(&cancelled, b"partial").unwrap();
+        state.finish(&cancelled, false).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        let id = state.begin(path.clone()).unwrap();
+        assert!(state.write(&cancelled, b"bad").is_err());
+        assert!(state.finish(&cancelled, true).is_err());
+        state.write(&id, &[0, 255]).unwrap();
+        state.write(&id, b"end").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        state.finish(&id, true).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"\0\xffend");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 }
 
 #[tauri::command]

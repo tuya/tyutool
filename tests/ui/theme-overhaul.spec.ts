@@ -414,6 +414,23 @@ for (const theme of ["light", "dark"] as const) {
           expect(shell?.y).toBeGreaterThanOrEqual(8);
         }
         if (path === "/flash" || path === "/serial-debug") {
+          const side = await page.locator(".workbench-sidebar").boundingBox();
+          const connection = await page.locator(".conn-bar").boundingBox();
+          expect(side).toMatchObject({ x: 8, y: 8 });
+          expect(connection!.x - side!.x - side!.width).toBe(8);
+          expect(width - connection!.x - connection!.width).toBe(8);
+          const nextCard = await page
+            .locator(path === "/flash" ? ".ops-card" : ".ty-card")
+            .first()
+            .boundingBox();
+          expect(nextCard!.y - connection!.y - connection!.height).toBeCloseTo(
+            6,
+            0,
+          );
+          if (path === "/flash") {
+            const log = await page.locator(".aside-log-card").boundingBox();
+            expect(log!.x - nextCard!.x - nextCard!.width).toBeCloseTo(6, 0);
+          }
           const selectors = [
             ".workbench-sidebar",
             ...(path === "/flash"
@@ -430,8 +447,8 @@ for (const theme of ["light", "dark"] as const) {
             ).not.toBeNull();
             const bottom = bounds!.y + bounds!.height;
             expect(
-              Math.abs(bottom - (height - 12)),
-              `${selector} bottom=${bottom}, expected=${height - 12}`,
+              Math.abs(bottom - (height - 8)),
+              `${selector} bottom=${bottom}, expected=${height - 8}`,
             ).toBeLessThanOrEqual(1);
           }
         }
@@ -634,7 +651,12 @@ for (const theme of ["light", "dark"] as const) {
           const store = useFlashStore();
           store.flashSegments[0].firmwarePath =
             "C:\\Users\\LENOVO\\Downloads\\neo_tuya_1.3.0_nolicence\\firmware_application.bin";
-          store.flashSegments[0].firmwareSize = 1024;
+          store.flashSegments[0].inspection = {
+            size: 1024,
+            sha256: "0".repeat(64),
+            espId: null,
+          };
+          store.flashSegments[0].endAddr = "0x400";
         });
         await expect(page.locator(".segment-summary")).toHaveCount(0);
         const firmwarePath = page
@@ -770,6 +792,13 @@ for (const viewport of [
       }
     });
     await expect(page.locator(".conn-bar")).toContainText("ESP32-C6");
+
+    const unreadable = page.locator(".flash-map [role=alert]");
+    await expect(unreadable).toHaveCount(1);
+    await expect(unreadable).toContainText(
+      /1、2、3、4、5、6、7、8 段固件不可读/,
+    );
+    await expect(page.getByRole("button", { name: /开始烧录/ })).toBeDisabled();
 
     const metrics = await page.evaluate(() => {
       const documentElement = document.documentElement;

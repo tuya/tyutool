@@ -55,6 +55,7 @@ export interface SerialDebugTransport {
   onChunkBatch(cb: ChunkBatchListener): () => void;
   onDisconnect(cb: DisconnectListener): () => void;
   onFilterUpdated(cb: FilterListener): () => void;
+  onSessionReplaced?(cb: () => Promise<void>): () => void;
   /**
    * The session archive stopped recording. Its own event because the live view
    * is fed by the raw chunk stream and never sees archived lines — the notice
@@ -282,7 +283,6 @@ class WebTransport implements SerialDebugTransport {
   private chunkListeners = new Set<ChunkListener>();
   private chunkBatchListeners = new Set<ChunkBatchListener>();
   private disconnectListeners = new Set<DisconnectListener>();
-  private filterListeners = new Set<FilterListener>();
   private archiveCappedListeners = new Set<ArchiveCappedListener>();
   private chunksDroppedListeners = new Set<ChunksDroppedListener>();
   private isOpen = false;
@@ -301,7 +301,6 @@ class WebTransport implements SerialDebugTransport {
         }
       },
       (reason) => this.disconnectListeners.forEach((l) => l({ reason })),
-      (payload) => this.filterListeners.forEach((l) => l(payload)),
       (payload) => this.archiveCappedListeners.forEach((l) => l(payload)),
       (payload) => this.chunksDroppedListeners.forEach((l) => l(payload)),
     );
@@ -387,10 +386,11 @@ class WebTransport implements SerialDebugTransport {
   }
 
   onFilterUpdated(cb: FilterListener): () => void {
-    this.filterListeners.add(cb);
-    return () => {
-      this.filterListeners.delete(cb);
-    };
+    return wsTransport.onSerialDebugFilterUpdated(cb);
+  }
+
+  onSessionReplaced(cb: () => Promise<void>): () => void {
+    return wsTransport.onSessionReplaced(cb);
   }
 
   onArchiveCapped(cb: ArchiveCappedListener): () => void {

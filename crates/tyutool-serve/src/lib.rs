@@ -71,6 +71,7 @@ pub enum ClientMessage {
         chip_id: String,
     },
     SerialDebugSend {
+        request_id: Option<String>,
         bytes: Vec<u8>,
     },
     SerialDebugState,
@@ -155,6 +156,9 @@ pub enum ServerMessage {
         chunks: Vec<ArchivedChunk>,
     },
     SerialDebugOpened,
+    SerialDebugSent {
+        request_id: String,
+    },
     SerialDebugClosed,
     SerialDebugStateInfo {
         open: bool,
@@ -365,7 +369,19 @@ impl Drop for AbortOnDrop {
 
 async fn handle_connection(
     stream: tokio::net::TcpStream,
+    device_events: tokio::sync::broadcast::Receiver<()>,
+) {
+    let dir = std::env::temp_dir().join("tyutool").join("serial-debug");
+    handle_connection_in(stream, device_events, &dir).await;
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod serial_pty;
+
+async fn handle_connection_in(
+    stream: tokio::net::TcpStream,
     mut device_events: tokio::sync::broadcast::Receiver<()>,
+    serial_debug_dir: &std::path::Path,
 ) {
     // Cap WS message size at 16 MiB (default is 64 MiB) to bound per-connection
     // memory amplification from a malicious client streaming a large base64 blob.
@@ -443,12 +459,11 @@ async fn handle_connection(
     let debug_chunk_bridge: Arc<Mutex<Option<SerialDebugChunkBridgeHandle>>> =
         Arc::new(Mutex::new(None));
     let debug_generation = Arc::new(SerialDebugGeneration::default());
-    let serial_debug_dir = std::env::temp_dir().join("tyutool").join("serial-debug");
     // ⚠ 用 resilient 版本而不是 .expect()：见该函数上方的移植说明。
     // 返回值里的目录是**实际用上的那个**（可能是 pid- 兜底子目录），后续历史查询要用它，
     // 别再用上面那个 primary。
     let (serial_debug_dir, debug_archive_inner, debug_filters_inner) =
-        create_serial_debug_state_resilient(&serial_debug_dir);
+        create_serial_debug_state_resilient(serial_debug_dir);
     let debug_archive = Arc::new(Mutex::new(debug_archive_inner));
     let debug_filters = Arc::new(Mutex::new(debug_filters_inner));
 
@@ -657,13 +672,13 @@ async fn handle_connection(
                     },
                 });
             }
-            ClientMessage::SerialDebugSend { bytes } => {
+            ClientMessage::SerialDebugSend { bytes, request_id } => {
                 let guard = debug_session.lock().unwrap();
                 if let Some(s) = guard.as_ref() {
                     if let Err(e) = s.write(&bytes) {
                         let _ = sink_tx.send(ServerMessage::Error {
                             message: e.to_string(),
-                            request_id: None,
+                            request_id,
                         });
                         continue;
                     }
@@ -694,10 +709,13 @@ async fn handle_connection(
                             archived_before,
                         },
                     });
+                    if let Some(request_id) = request_id {
+                        let _ = sink_tx.send(ServerMessage::SerialDebugSent { request_id });
+                    }
                 } else {
                     let _ = sink_tx.send(ServerMessage::Error {
                         message: "serial debug not open".into(),
-                        request_id: None,
+                        request_id,
                     });
                 }
             }
@@ -1436,7 +1454,7 @@ mod tests {
         let msg: ClientMessage =
             serde_json::from_str(r#"{"type":"serial_debug_send","bytes":[1,2,255]}"#).unwrap();
         match msg {
-            ClientMessage::SerialDebugSend { bytes } => assert_eq!(bytes, vec![1, 2, 255]),
+            ClientMessage::SerialDebugSend { bytes, .. } => assert_eq!(bytes, vec![1, 2, 255]),
             other => panic!("expected SerialDebugSend, got {other:?}"),
         }
     }

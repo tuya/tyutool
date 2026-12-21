@@ -61,23 +61,31 @@ export function formatHexDumpFromChunks(
   return lines.join("\n");
 }
 
-export interface ParseHexResult {
-  bytes: Uint8Array;
-  ignoredCount: number; // number of unmatched hex chars dropped at the end
+/** Reject the whole frame if even one token is incomplete or malformed. */
+export function parseHexInput(input: string) {
+  const values: number[] = [];
+  for (const token of input.split(/[\s,;]+/)) {
+    if (!token) continue;
+    if (!/^(?:0x[0-9a-f]{2}|(?:[0-9a-f]{2})+)$/i.test(token))
+      return { bytes: new Uint8Array(), invalid: true };
+    const digits = token.replace(/^0x/i, "");
+    for (let i = 0; i < digits.length; i += 2)
+      values.push(parseInt(digits.slice(i, i + 2), 16));
+  }
+  return { bytes: Uint8Array.from(values), invalid: !values.length };
 }
 
-/**
- * Lenient hex parser — accepts whitespace, punctuation, mixed case.
- * Returns bytes successfully parsed; an odd trailing hex char is dropped
- * and counted in `ignoredCount`.
- */
-export function parseHexInput(input: string): ParseHexResult {
-  const hexOnly = input.replace(/[^0-9a-fA-F]/g, "");
-  const fullLen = hexOnly.length - (hexOnly.length % 2);
-  const ignoredCount = hexOnly.length - fullLen;
-  const out = new Uint8Array(fullLen / 2);
-  for (let i = 0; i < fullLen; i += 2) {
-    out[i / 2] = parseInt(hexOnly.substring(i, i + 2), 16);
+export function crc16Modbus(bytes: Uint8Array): number {
+  let crc = 0xffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ (crc & 1 ? 0xa001 : 0);
   }
-  return { bytes: out, ignoredCount };
+  return crc;
+}
+
+export function hexString(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0"))
+    .join(" ")
+    .toUpperCase();
 }

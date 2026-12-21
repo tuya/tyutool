@@ -93,21 +93,21 @@ describe("validateOperation", () => {
     ).not.toBeNull();
   });
 
-  it("rejects authorize with wrong uuid length", () => {
+  it.each([15, 17, 18, 19, 21])("rejects a %i-character UUID", (length) => {
     expect(
       validateOperation("authorize", {
         ...base,
-        authorizeUuid: "short",
+        authorizeUuid: "x".repeat(length),
         authorizeAuthKey: "y".repeat(32),
       }),
     ).not.toBeNull();
   });
 
-  it("accepts authorize with correct lengths", () => {
+  it.each([16, 20])("accepts a trimmed %i-character UUID", (length) => {
     expect(
       validateOperation("authorize", {
         ...base,
-        authorizeUuid: "x".repeat(20),
+        authorizeUuid: `  ${"x".repeat(length)}  `,
         authorizeAuthKey: "y".repeat(32),
       }),
     ).toBeNull();
@@ -138,4 +138,25 @@ describe("validateOperation", () => {
       }),
     ).not.toBeNull();
   });
+
+  it.each(["read", "erase"] as const)(
+    "rejects a T1 %s beyond 2 MiB and allows an exact exclusive end",
+    (kind) => {
+      const input = { ...base, selectedChipId: "t1" };
+      expect(
+        validateOperation(kind, {
+          ...input,
+          readEndAddr: "0x00200000",
+          eraseEndAddr: "0x00200000",
+        }),
+      ).toBeNull();
+      expect(
+        validateOperation(kind, {
+          ...input,
+          readEndAddr: "0x00800000",
+          eraseEndAddr: "0x007FDFFF",
+        }),
+      ).not.toBeNull();
+    },
+  );
 });

@@ -57,6 +57,7 @@ export interface SerialDebugWorkspaceSerialized {
   hexBytesPerRow: HexBytesPerRow;
   sendMode: SendMode;
   sendAppendCrlf: boolean;
+  singleEnding?: "CR" | "LF";
   sendHistory: SendHistoryEntry[];
   ansiEnabled?: boolean;
   logFontSize?: number;
@@ -163,6 +164,10 @@ export function parseSerialDebugWorkspace(
     hexBytesPerRow,
     sendMode,
     sendAppendCrlf: bool(r.sendAppendCrlf),
+    singleEnding:
+      r.singleEnding === "CR" || r.singleEnding === "LF"
+        ? r.singleEnding
+        : undefined,
     sendHistory,
     ansiEnabled:
       r.ansiEnabled === undefined ? undefined : bool(r.ansiEnabled, true),
@@ -204,6 +209,7 @@ export async function loadSerialDebugWorkspace(): Promise<SerialDebugWorkspaceSe
 
 export async function saveSerialDebugWorkspace(
   data: SerialDebugWorkspaceSerialized,
+  strict = false,
 ): Promise<void> {
   if (isTauriRuntime()) {
     try {
@@ -211,14 +217,16 @@ export async function saveSerialDebugWorkspace(
       const store = await Store.load(".tyutool-workspace.dat");
       await store.set(KEY, data);
       await store.save();
-    } catch {
+    } catch (error) {
+      if (strict) throw error;
       // ignore
     }
     return;
   }
   try {
     localStorage.setItem(KEY, JSON.stringify(data));
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     // ignore
   }
 }

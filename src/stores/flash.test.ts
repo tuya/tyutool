@@ -10,6 +10,9 @@ import {
   type SerialDebugTransport,
 } from "@/features/serial-debug/transport";
 
+vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+
 // Mock isTauriRuntime before any store import
 vi.mock("@/runtime", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/runtime")>();
@@ -156,6 +159,14 @@ function makeSerialDebugTransportWithDeferredClose() {
   };
 }
 
+function setFirmware(store: ReturnType<typeof useFlashStore>, path: string) {
+  Object.assign(store.flashSegments[0], {
+    firmwarePath: path,
+    endAddr: "0x1000",
+    inspection: { size: 4096, sha256: "hash", espId: null },
+  });
+}
+
 describe("flash store", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -178,7 +189,7 @@ describe("flash store", () => {
     __setSerialDebugTransportForTest(null);
   });
 
-  // validateOperation requires uuid length 20 and authkey length 32.
+  // validateOperation requires uuid length 16 or 20 and authkey length 32.
   const VALID_UUID = "u".repeat(20);
   const VALID_KEY = "k".repeat(32);
   const OTHER_UUID = "z".repeat(20);
@@ -472,11 +483,27 @@ describe("flash store", () => {
   // ── computed: canFlash / canErase / canRead ────────────────────
 
   describe("operation prerequisites", () => {
+    it("rejects overlapping file bytes before opening the port", async () => {
+      const store = useFlashStore();
+      store.selectedSerialPort = "COM1";
+      store.addSegment();
+      for (const seg of store.flashSegments)
+        Object.assign(seg, {
+          firmwarePath: "fw.bin",
+          startAddr: "0",
+          endAddr: "1000",
+          inspection: { size: 4096, sha256: "hash", espId: null },
+        });
+      expect(store.canFlash).toBe(false);
+      await store.startOperation("flash");
+      expect(wsTransport.runJob).not.toHaveBeenCalled();
+      expect(store.connected).toBe(false);
+    });
     it("explains missing firmware and updates after selecting it", () => {
       const store = useFlashStore();
       store.selectedSerialPort = "/dev/ttyUSB0";
       expect(store.operationDisabledReasons.flash).toBeTruthy();
-      store.flashSegments[0].firmwarePath = "fw.bin";
+      setFirmware(store, "fw.bin");
       expect(store.operationDisabledReasons.flash).toBe("");
       expect(store.canFlash).toBe(true);
     });
@@ -484,7 +511,7 @@ describe("flash store", () => {
     it("blocks malformed addresses before submitting and permits corrections", () => {
       const store = useFlashStore();
       store.selectedSerialPort = "/dev/ttyUSB0";
-      store.flashSegments[0].firmwarePath = "fw.bin";
+      setFirmware(store, "fw.bin");
       store.flashSegments[0].startAddr = "invalid";
       store.eraseStartAddr = "0x2000";
       store.eraseEndAddr = "0x1000";
@@ -511,9 +538,11 @@ describe("flash store", () => {
       expect(store.canAuthorize).toBe(false);
       expect(store.operationDisabledReasons.authorize).toBeTruthy();
       expect(store.canReadAuth).toBe(true);
-      store.authorizeUuid = "u".repeat(20);
-      expect(store.canAuthorize).toBe(true);
-      expect(store.operationDisabledReasons.authorize).toBe("");
+      for (const length of [16, 20]) {
+        store.authorizeUuid = "u".repeat(length);
+        expect(store.canAuthorize).toBe(true);
+        expect(store.operationDisabledReasons.authorize).toBe("");
+      }
       store.authorizeUuid = "";
       store.authorizeAuthKey = "";
       expect(store.canAuthorize).toBe(false);
@@ -529,14 +558,14 @@ describe("flash store", () => {
 
     it("is true when firmware and port are set", () => {
       const store = useFlashStore();
-      store.flashSegments[0].firmwarePath = "/path/to/fw.bin";
+      setFirmware(store, "/path/to/fw.bin");
       store.selectedSerialPort = "/dev/ttyUSB0";
       expect(store.canFlash).toBe(true);
     });
 
     it("is false when busy", () => {
       const store = useFlashStore();
-      store.flashSegments[0].firmwarePath = "/path/to/fw.bin";
+      setFirmware(store, "/path/to/fw.bin");
       store.selectedSerialPort = "/dev/ttyUSB0";
       store.flashPhase = "running";
       expect(store.canFlash).toBe(false);
@@ -798,7 +827,10 @@ describe("flash store", () => {
       store.swdPack = "C:/SDK/device.pack";
       store.swdProbeId = "dap1";
       store.addSegment();
-      store.flashSegments[0].firmwarePath = "factory_QIO.bin";
+      setFirmware(store, "factory_QIO.bin");
+      // Hidden raw addresses and extra rows from another chip are not QIO inputs.
+      store.flashSegments[0].startAddr = "0x08000000";
+      expect(store.flashPlan.errors).toEqual([]);
       await store.startOperation("flash");
       const summary = store.logLines.join("\n");
       expect(summary).toContain(i18n.global.t("flash.log.packageLayout"));
@@ -853,10 +885,114 @@ describe("flash store", () => {
       expect(store.flashPhase).toBe("error");
     });
 
+    it("blocks a same-size desktop rebuild before connecting", async () => {
+      const store = useFlashStore();
+      store.selectedSerialPort = "COM7";
+      setFirmware(store, "/fw.bin");
+      vi.mocked(isTauriRuntime).mockReturnValue(true);
+      const core = await import("@tauri-apps/api/core");
+      const invoke = vi
+        .mocked(core.invoke)
+        .mockResolvedValue({ size: 4096, sha256: "new", espId: null });
+      try {
+        await store.startOperation("flash");
+        expect(invoke).toHaveBeenCalledExactlyOnceWith("inspect_firmware", {
+          path: "/fw.bin",
+        });
+        expect(store.flashPhase).toBe("error");
+        expect(store.flashSegments[0].inspection).toBeUndefined();
+        expect(store.connected).toBe(false);
+      } finally {
+        invoke.mockReset();
+        vi.mocked(isTauriRuntime).mockReturnValue(false);
+      }
+    });
+
+    it.each([
+      "rebuilt",
+      "deleted",
+      "unchanged",
+      "unplugged",
+      "switched",
+      "edited",
+      "cancelled",
+    ] as const)(
+      "checks desktop firmware and port ownership after serial-debug yields (%s)",
+      async (scenario) => {
+        const { usePortManagerStore } = await import("@/stores/port-manager");
+        const pm = usePortManagerStore();
+        const store = useFlashStore();
+        store.selectedSerialPort = "COM7";
+        setFirmware(store, "/fw.bin");
+        let released = false;
+        await pm.acquire({
+          id: "serial-debug",
+          port: "COM7",
+          onReleaseRequest: async () => true,
+          onReleased: () => {
+            released = true;
+            if (scenario === "edited")
+              store.flashSegments[0].startAddr = "0x1000";
+            if (scenario === "cancelled") store.disconnect();
+            if (scenario === "switched") store.selectedSerialPort = "COM8";
+          },
+        });
+
+        const owners: (string | null)[] = [];
+        const core = await import("@tauri-apps/api/core");
+        const invoke = vi
+          .mocked(core.invoke)
+          .mockImplementation(async (cmd) => {
+            if (cmd !== "inspect_firmware") return;
+            owners.push(pm.currentOwner("COM7"));
+            if (released && scenario === "deleted") throw Error("missing");
+            if (released && scenario === "unplugged")
+              pm.notifyUnplugged("COM7");
+            const sha256 = released && scenario === "rebuilt" ? "new" : "hash";
+            return { size: 4096, sha256, espId: null };
+          });
+        vi.mocked(isTauriRuntime).mockReturnValue(true);
+        try {
+          await store.startOperation("flash");
+          const launches = invoke.mock.calls.filter(
+            ([cmd]) => cmd === "flash_run",
+          );
+          expect(launches).toHaveLength(scenario === "unchanged" ? 1 : 0);
+          if (scenario === "cancelled") {
+            expect(store.flashPhase).toBe("idle");
+            expect(pm.currentOwner("COM7")).toBeNull();
+            expect(store.connected).toBe(false);
+            return;
+          }
+          expect(owners).toEqual(["serial-debug", "flash"]);
+          if (scenario === "unchanged") {
+            expect(pm.currentOwner("COM7")).toBe("flash");
+            return;
+          }
+          expect(store.flashPhase).toBe("error");
+          expect(store.runningOp).toBeNull();
+          expect(store.connected).toBe(false);
+          expect(store.autoConnected).toBe(false);
+          expect(pm.currentOwner("COM7")).toBeNull();
+          if (scenario === "rebuilt" || scenario === "deleted") {
+            expect(store.flashSegments[0].inspection).toBeUndefined();
+            const key =
+              scenario === "deleted"
+                ? "flash.plan.unreadable"
+                : "flash.plan.changed";
+            expect(store.flashMessage).toBe(i18n.global.t(key, { n: 1 }));
+          }
+        } finally {
+          invoke.mockReset();
+          vi.mocked(isTauriRuntime).mockReturnValue(false);
+        }
+      },
+    );
+
     it("rejects any operation without serial port", async () => {
       const store = useFlashStore();
       store.selectedSerialPort = "";
-      store.flashSegments[0].firmwarePath = "/fw.bin";
+      setFirmware(store, "/fw.bin");
       await store.startOperation("flash");
       expect(store.flashPhase).toBe("error");
     });
@@ -873,7 +1009,7 @@ describe("flash store", () => {
     it("rejects flash with invalid address range", async () => {
       const store = useFlashStore();
       store.selectedSerialPort = "/dev/ttyUSB0";
-      store.flashSegments[0].firmwarePath = "/fw.bin";
+      setFirmware(store, "/fw.bin");
       store.flashSegments[0].startAddr = "0x2000";
       store.flashSegments[0].endAddr = "0x1000"; // end < start
       await store.startOperation("flash");
@@ -974,7 +1110,7 @@ describe("flash store", () => {
 
       // canFlash / canErase are disabled for the auth-only chip
       store.selectedSerialPort = "/dev/ttyUSB0";
-      store.flashSegments[0].firmwarePath = "/fw.bin";
+      setFirmware(store, "/fw.bin");
       expect(store.canFlash).toBe(false);
       expect(store.canErase).toBe(false);
       // auth-only auth baud comes from the auth-only manifest
@@ -1015,7 +1151,7 @@ describe("flash store", () => {
     it("validation rejection logs a line and sets flashMessage", async () => {
       const store = useFlashStore();
       store.selectedSerialPort = ""; // missing port → validation fails
-      store.flashSegments[0].firmwarePath = "/fw.bin";
+      setFirmware(store, "/fw.bin");
       const before = store.logLines.length;
       await store.startOperation("flash");
       expect(store.flashPhase).toBe("error");
@@ -1138,7 +1274,7 @@ describe("flash store", () => {
       completeImmediately();
       const store = useFlashStore();
       store.selectedSerialPort = "/dev/ttyUSB0";
-      store.flashSegments[0].firmwarePath = "/fw.bin";
+      setFirmware(store, "/fw.bin");
       store.flashSegments[0].startAddr = "0x0";
       store.flashSegments[0].endAddr = "0x1000";
       expect(store.connected).toBe(false);
@@ -1173,7 +1309,7 @@ describe("flash store", () => {
       );
       const store = useFlashStore();
       store.selectedSerialPort = "/dev/ttyUSB0";
-      store.flashSegments[0].firmwarePath = "/fw.bin";
+      setFirmware(store, "/fw.bin");
       const before = store.logLines.length;
       await store.startOperation("flash");
       expect(store.flashPhase).toBe("error");
@@ -1193,7 +1329,7 @@ describe("flash store", () => {
       });
       const store = useFlashStore();
       store.selectedSerialPort = "/dev/ttyUSB0";
-      store.flashSegments[0].firmwarePath = "/fw.bin";
+      setFirmware(store, "/fw.bin");
       await store.startOperation("flash");
       expect(store.flashPhase).toBe("error");
       expect(store.runningOp).toBeNull();
@@ -1234,7 +1370,7 @@ describe("flash store", () => {
 
       const flashStore = useFlashStore();
       flashStore.selectedSerialPort = "/dev/ttyUSB0";
-      flashStore.flashSegments[0].firmwarePath = "/fw.bin";
+      setFirmware(flashStore, "/fw.bin");
       flashStore.flashSegments[0].startAddr = "0x0";
       flashStore.flashSegments[0].endAddr = "0x1000";
 
@@ -1492,6 +1628,8 @@ describe("flash store", () => {
       const store = useFlashStore();
       await store.loadWorkspace();
       expect(store.selectedChipId).toBe("esp32");
+      expect(store.selectedBaudRate).toBe(230400);
+      expect(store.selectedAuthBaudRate).toBe(460800);
       expect(store.activeTab).toBe("erase");
       expect(store.selectedSerialPort).toBe("/dev/ttyUSB9");
       expect(store.flashSegments[0].firmwarePath).toBe("/saved/fw.bin");
@@ -1499,10 +1637,9 @@ describe("flash store", () => {
       expect(store.eraseStartAddr).toBe("0x3000");
       expect(store.eraseEndAddr).toBe("0x4000");
       expect(store.readStartAddr).toBe("0x5000");
+      expect(store.readEndAddr).toBe("0x6000");
       expect(store.readDir).toBe("/saved/dir");
       expect(store.eraseAdvancedOpen).toBe(true);
-      // readFileNameModified was restored as true, so the chip watch (which
-      // flushes after the muted restore) leaves the saved name untouched.
       expect(store.readFileName).toBe("saved.bin");
     });
 

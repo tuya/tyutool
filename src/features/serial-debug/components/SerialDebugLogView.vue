@@ -16,11 +16,12 @@ import { useCopyFeedback } from "@/composables/useCopyFeedback";
 import { useI18n } from "vue-i18n";
 import {
   faArrowUp,
+  faPause,
   faCircleNotch,
   faFloppyDisk,
 } from "@fortawesome/free-solid-svg-icons";
 import { useSerialDebugStore } from "@/stores/serial-debug";
-import { serialDebugTransport } from "@/features/serial-debug/transport";
+import { useSerialDebugExport } from "../useSerialDebugExport";
 import { isTauriRuntime } from "@/runtime";
 import type { AnsiStyle } from "@/features/serial-debug/ansi-parse";
 import {
@@ -28,9 +29,7 @@ import {
   type RenderedLogLine,
 } from "@/features/serial-debug/log-line-renderer";
 import { SerialDebugHexViewRenderer } from "@/features/serial-debug/hex-view-renderer";
-import { makeStamp, formatTs } from "@/features/serial-debug/utils";
-import { formatExportLine } from "@/features/serial-debug/archive-line-text";
-import { EXPORT_PAGE_SIZE } from "@/features/serial-debug/constants";
+import { formatTs } from "@/features/serial-debug/utils";
 import type {
   DebugLogLine,
   HexBytesPerRow,
@@ -54,19 +53,17 @@ const emit = defineEmits<{
 }>();
 
 const s = useSerialDebugStore();
-const transport = serialDebugTransport();
 const { t } = useI18n();
 const lineRenderer = new SerialDebugLogLineRenderer();
 const hexViewRenderer = new SerialDebugHexViewRenderer();
-const exportNotice = ref("");
-const exporting = ref(false);
-const exportFailed = ref(false);
-
-const activeChip = computed(() =>
-  s.activeChipId
-    ? (s.watchChips.find((c) => c.id === s.activeChipId) ?? null)
-    : null,
-);
+const {
+  exportNotice,
+  exporting,
+  exportFailed,
+  activeChip,
+  canSaveLog,
+  saveLog,
+} = useSerialDebugExport(() => props.exportTitle);
 
 // A getter, not a computed: the store's live line buffer is a shallowRef whose
 // array identity stays the same across appends, and a computed that returns an
@@ -322,6 +319,7 @@ function onScroll(): void {
   scrollTop.value = el.scrollTop;
   if (el.clientHeight > 0) viewportHeight.value = el.clientHeight;
   lockAutoScroll.value =
+    (manualPause.value && !s.activeChipId) ||
     s.historyMode ||
     (s.activeFilterPinned && s.activeChipId !== null) ||
     maxScrollTop.value - scrollTop.value >= 80;
@@ -346,7 +344,16 @@ const scrollBadgeKey = computed(() =>
     : "serialDebug.log.pausedScroll",
 );
 
+const manualPause = ref(false);
+const pauseAt = ref(0);
+function pauseDisplay() {
+  manualPause.value = true;
+  lockAutoScroll.value = true;
+  pauseAt.value = s.receivedLineCount;
+  pausedLiveLines.value = [...s.activeDisplayLines()];
+}
 async function resumeScroll(): Promise<void> {
+  if (!s.activeChipId) manualPause.value = false;
   // Without these the badge would scroll to the bottom of the *paged-back*
   // window instead of to the live tail — the buffer under the pane is a
   // different one, and on a filter tab it is pinned against the live refresh.
@@ -380,6 +387,8 @@ watch(
     historyNotice.value = "";
     contextReturn.value = null;
     contextSourceId.value = null;
+    manualPause.value = false;
+    lockByTab.clear();
     pausedLiveLines.value = null;
   },
 );
@@ -837,14 +846,6 @@ const currentMatchLineId = computed<number | null>(() => {
   return list[searchIndex.value % list.length];
 });
 
-const canSaveLog = computed(() => {
-  if (!activeChip.value) {
-    return linesAvailableForSession();
-  }
-  const stats = s.filterStatsById[activeChip.value.id];
-  return stats?.status === "complete" && stats.totalMatches > 0;
-});
-
 watch(searchText, () => {
   searchIndex.value = 0;
   void scrollToMatch();
@@ -932,170 +933,6 @@ function onSearchKeydown(ev: KeyboardEvent): void {
     void navigateSearch(ev.shiftKey ? -1 : 1);
   }
 }
-
-async function writeFile(
-  defaultName: string,
-  chunks: string[],
-  _ext: string,
-  mimeType: string,
-): Promise<void> {
-  const blob = new Blob(chunks, { type: `${mimeType};charset=utf-8` });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = defaultName;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
-function linesAvailableForSession(): boolean {
-  return s.lines.length > 0;
-}
-
-function isExportCurrent(revision: number): boolean {
-  return s.archiveSessionRevision === revision;
-}
-
-function showExportCancelled(): void {
-  exportFailed.value = true;
-  exportNotice.value = t("serialDebug.log.exportCancelled");
-}
-
-async function streamExportChunks(
-  sourceFilterId: string | null,
-  revision: number,
-  onChunk: (chunk: string, isFirstChunk: boolean) => Promise<void>,
-): Promise<boolean> {
-  let start = 0;
-  let wroteAny = false;
-  let snapshotTotal: number | null = null;
-  if (sourceFilterId !== null) {
-    while (snapshotTotal === null || start < snapshotTotal) {
-      if (!isExportCurrent(revision)) return false;
-      const limit = Math.min(
-        EXPORT_PAGE_SIZE,
-        snapshotTotal === null ? EXPORT_PAGE_SIZE : snapshotTotal - start,
-      );
-      const page = await transport.readFilterMatches(
-        sourceFilterId,
-        start,
-        limit,
-      );
-      if (!isExportCurrent(revision)) return false;
-      snapshotTotal ??= page.totalMatches;
-      const items = page.items.slice(0, snapshotTotal - start);
-      if (items.length === 0) break;
-      const chunk =
-        (wroteAny ? "\n" : "") + items.map(formatExportLine).join("\n");
-      await onChunk(chunk, !wroteAny);
-      if (!isExportCurrent(revision)) return false;
-      wroteAny = true;
-      start += items.length;
-    }
-    return true;
-  }
-
-  while (snapshotTotal === null || start < snapshotTotal) {
-    if (!isExportCurrent(revision)) return false;
-    const limit = Math.min(
-      EXPORT_PAGE_SIZE,
-      snapshotTotal === null ? EXPORT_PAGE_SIZE : snapshotTotal - start,
-    );
-    const page = await transport.readSessionPage(start, limit);
-    if (!isExportCurrent(revision)) return false;
-    snapshotTotal ??= page.totalLines;
-    const items = page.items.slice(0, snapshotTotal - start);
-    if (items.length === 0) break;
-    const chunk =
-      (wroteAny ? "\n" : "") + items.map(formatExportLine).join("\n");
-    await onChunk(chunk, !wroteAny);
-    if (!isExportCurrent(revision)) return false;
-    wroteAny = true;
-    start += items.length;
-  }
-  return true;
-}
-
-async function saveLog(): Promise<void> {
-  if (exporting.value) return;
-  exporting.value = true;
-  exportFailed.value = false;
-  // Capture the export source before opening an async save dialog. Reactive tab
-  // changes while the dialog or a page read is pending must not redirect it.
-  const sourceFilterId = activeChip.value?.id ?? null;
-  const revision = s.archiveSessionRevision;
-  exportNotice.value = "";
-  const defaultName = `${props.exportTitle}-${makeStamp()}.txt`;
-  try {
-    if (isTauriRuntime()) {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      if (!isExportCurrent(revision)) {
-        showExportCancelled();
-        return;
-      }
-      const { invoke } = await import("@tauri-apps/api/core");
-      if (!isExportCurrent(revision)) {
-        showExportCancelled();
-        return;
-      }
-      const path = await save({
-        defaultPath: defaultName,
-        filters: [{ name: "TXT", extensions: ["txt"] }],
-      });
-      if (!isExportCurrent(revision)) {
-        showExportCancelled();
-        return;
-      }
-      if (!path) return;
-      // Authorize this dialog-chosen save path for the chunked writes below.
-      await invoke("register_dialog_path", { path });
-      if (!isExportCurrent(revision)) {
-        showExportCancelled();
-        return;
-      }
-      const completed = await streamExportChunks(
-        sourceFilterId,
-        revision,
-        async (chunk, isFirstChunk) => {
-          if (!isExportCurrent(revision)) return;
-          if (isFirstChunk) {
-            await invoke("write_text_file", { path, content: chunk });
-          } else {
-            await invoke("append_text_file", { path, content: chunk });
-          }
-        },
-      );
-      if (!completed || !isExportCurrent(revision)) showExportCancelled();
-      else exportNotice.value = t("serialDebug.log.exportSuccess");
-      return;
-    }
-
-    const chunks: string[] = [];
-    const completed = await streamExportChunks(
-      sourceFilterId,
-      revision,
-      async (chunk) => {
-        chunks.push(chunk);
-      },
-    );
-    if (!completed || !isExportCurrent(revision)) {
-      showExportCancelled();
-      return;
-    }
-    await writeFile(defaultName, chunks, "txt", "text/plain");
-    if (!isExportCurrent(revision)) showExportCancelled();
-    else exportNotice.value = t("serialDebug.log.exportSuccess");
-  } catch (error) {
-    exportFailed.value = true;
-    exportNotice.value = isExportCurrent(revision)
-      ? t("serialDebug.log.exportFailed", {
-          error: error instanceof Error ? error.message : String(error),
-        })
-      : t("serialDebug.log.exportCancelled");
-  } finally {
-    exporting.value = false;
-  }
-}
 </script>
 
 <template>
@@ -1172,6 +1009,16 @@ async function saveLog(): Promise<void> {
         {{ t("serialDebug.log.history") }}
       </button>
       <button
+        v-if="!lockAutoScroll && !activeChip"
+        type="button"
+        class="btn-tool"
+        :aria-label="t('serialDebug.tools.pause')"
+        :title="t('serialDebug.tools.pause')"
+        @click="pauseDisplay"
+      >
+        <FontAwesomeIcon :icon="faPause" class="size-3" />
+      </button>
+      <button
         v-if="lockAutoScroll"
         type="button"
         class="paused-badge"
@@ -1182,7 +1029,10 @@ async function saveLog(): Promise<void> {
           :icon="['fas', 'arrow-down']"
           class="size-3 shrink-0"
         />
-        {{ t(scrollBadgeKey) }}
+        {{ t(scrollBadgeKey)
+        }}<span v-if="manualPause && !activeChip"
+          >+{{ Math.max(0, s.receivedLineCount - pauseAt) }}</span
+        >
       </button>
 
       <div
@@ -1263,6 +1113,17 @@ async function saveLog(): Promise<void> {
 
         <span class="toolbar-divider" />
 
+        <button
+          v-if="!activeChip"
+          type="button"
+          class="btn-tool"
+          :disabled="exporting || !s.rxBytes"
+          :title="t('serialDebug.tools.raw')"
+          :aria-label="t('serialDebug.tools.raw')"
+          @click="saveLog(true)"
+        >
+          RX.bin
+        </button>
         <!-- action group: save & clear -->
         <button
           type="button"
@@ -1270,7 +1131,7 @@ async function saveLog(): Promise<void> {
           :aria-label="t('serialDebug.log.saveLog')"
           :disabled="!canSaveLog || exporting"
           :aria-busy="exporting"
-          @click="saveLog"
+          @click="saveLog()"
         >
           <FontAwesomeIcon
             :icon="['fas', 'download']"
@@ -1588,8 +1449,7 @@ async function saveLog(): Promise<void> {
                   <template v-for="(seg, sj) in span.segments" :key="sj">
                     <mark v-if="seg.isMatch" class="search-keyword-mark">{{
                       seg.text
-                    }}</mark
-                    ><template v-else>{{ seg.text }}</template>
+                    }}</mark><template v-else>{{ seg.text }}</template>
                   </template>
                 </template>
                 <template v-else>{{ span.text }}</template>
@@ -1991,5 +1851,20 @@ mark.search-keyword-mark {
 }
 .menu-item:hover {
   background: var(--ty-surface-muted);
+}
+@media (max-width: 1199px) {
+  .log-toolbar,
+  .log-actions {
+    gap: 3px;
+  }
+  .log-toolbar .btn-tool,
+  .log-toolbar .autosave-toggle {
+    padding-inline: 4px;
+    min-height: 26px;
+  }
+  .toolbar-title,
+  .toolbar-divider {
+    display: none;
+  }
 }
 </style>

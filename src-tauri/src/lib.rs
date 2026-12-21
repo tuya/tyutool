@@ -259,12 +259,13 @@ fn authorize_confirm_cmd(state: State<'_, ConfirmState>, confirmed: bool) -> Res
 }
 
 #[tauri::command]
-fn get_file_size(path: String) -> Result<u64, String> {
-    let size = std::fs::metadata(&path)
-        .map(|m| m.len())
-        .map_err(|e| format!("cannot stat '{}': {}", path, e))?;
-    log::debug!("[File] get_file_size: path={}, size={}", path, size);
-    Ok(size)
+async fn inspect_firmware(path: String) -> Result<tyutool_core::FirmwareInspection, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        tyutool_core::inspect_firmware(std::path::Path::new(&path))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -682,6 +683,8 @@ pub fn run() {
             pending: StdMutex::new(None),
         })
         .manage(logs::DialogPathRegistry::new())
+        .manage(logs::SerialExport::default())
+        .manage(serial_debug::AuxState::default())
         .setup(|app| {
             let version = app.package_info().version.to_string();
             let install_type = detect_install_type();
@@ -725,7 +728,7 @@ pub fn run() {
             batch::batch_auth_read_ports,
             serial_debug::device_reset_cmd,
             serial_debug::serial_debug_device_reset_cmd,
-            get_file_size,
+            inspect_firmware,
             check_port_available_cmd,
             check_file_exists,
             updater::fetch_url,
@@ -740,6 +743,10 @@ pub fn run() {
             serial_debug::serial_debug_open,
             serial_debug::serial_debug_close,
             serial_debug::serial_debug_send,
+            serial_debug::serial_aux_open,
+            serial_debug::serial_aux_close,
+            serial_debug::serial_aux_send,
+            serial_debug::serial_aux_read,
             serial_debug::serial_debug_state,
             serial_debug::serial_debug_session_clear,
             serial_debug::serial_debug_append_sys_line,
@@ -748,7 +755,9 @@ pub fn run() {
             serial_debug::serial_debug_filter_read_matches,
             serial_debug::serial_debug_session_read_page,
             serial_debug::serial_debug_set_archive_limit,
-            logs::write_text_file,
+            logs::begin_serial_export,
+            logs::write_serial_export,
+            logs::finish_serial_export,
             logs::append_text_file,
             logs::register_dialog_path,
             logs::list_log_files,

@@ -5,9 +5,10 @@ async function openWorkflow(
   path: string,
   locale = "en",
   theme = "light",
+  savedFlashWorkspace: Record<string, unknown> = {},
 ) {
   await page.addInitScript(
-    ({ locale, theme }) => {
+    ({ locale, theme, savedFlashWorkspace }) => {
       localStorage.setItem("tyutool-locale", locale);
       localStorage.setItem("tyutool-theme", theme);
       localStorage.setItem(
@@ -23,10 +24,11 @@ async function openWorkflow(
           flashSegments: [
             { id: "a", firmwarePath: "", startAddr: "0x0", endAddr: "0x1000" },
           ],
+          ...savedFlashWorkspace,
         }),
       );
     },
-    { locale, theme },
+    { locale, theme, savedFlashWorkspace },
   );
   const state = {
     scans: 0,
@@ -34,6 +36,7 @@ async function openWorkflow(
     sent: [] as number[][],
     outcome: "success" as "success" | "error" | "cancelled",
     errorMessage: "Port disconnected",
+    phases: [] as unknown[],
     holdScan: false,
     finishScan: () => {},
     ports: ["MOCK_PORT_1"],
@@ -47,6 +50,7 @@ async function openWorkflow(
       const request = JSON.parse(message) as {
         type: string;
         bytes?: number[];
+        request_id?: string;
         job?: { mode?: string };
       };
       if (request.type === "list_ports") {
@@ -61,8 +65,21 @@ async function openWorkflow(
         socket.send(JSON.stringify({ type: "serial_debug_closed" }));
       } else if (request.type === "serial_debug_send") {
         state.sent.push(request.bytes ?? []);
+        socket.send(
+          JSON.stringify({
+            type: "serial_debug_sent",
+            request_id: request.request_id,
+          }),
+        );
       } else if (request.type === "run_job") {
         state.jobs++;
+        for (const phase of state.phases)
+          socket.send(
+            JSON.stringify({
+              type: "progress",
+              payload: { kind: "phase", phase },
+            }),
+          );
         if (state.outcome === "success" && request.job?.mode === "read")
           socket.send(
             JSON.stringify({
@@ -94,6 +111,73 @@ async function openWorkflow(
   await expect(page.locator(".main-scroll")).toBeVisible();
   return state;
 }
+
+test("T1 uses a 2 MiB read range and preserves the device-data tail when erasing", async ({
+  page,
+}) => {
+  const state = await openWorkflow(page, "/flash");
+  await page.locator("#chip-select").click();
+  await page.getByRole("option", { name: "T1", exact: true }).click();
+  await page.getByRole("tab", { name: "Read", exact: true }).click();
+  await expect(page.locator("#read-end")).toHaveValue("0x00200000");
+
+  await page.getByRole("tab", { name: "Erase", exact: true }).click();
+  await page.getByRole("button", { name: "Advanced features" }).click();
+  const presets = page.locator("#erase-advanced-panel");
+  await expect(presets.getByRole("button")).toHaveCount(1);
+  await presets
+    .getByRole("button", { name: "Erase firmware (preserve device data)" })
+    .click();
+  await expect(page.locator("#erase-start")).toHaveValue("0x00000000");
+  await expect(page.locator("#erase-end")).toHaveValue("0x001D8000");
+  expect(state.jobs).toBe(0);
+});
+
+test("restored T1 ranges explain capacity errors and retain a custom read range", async ({
+  page,
+}) => {
+  const state = await openWorkflow(page, "/flash", "en", "light", {
+    activeTab: "erase",
+    selectedChipId: "t1",
+    eraseStartAddr: "0x007CD000",
+    eraseEndAddr: "0x007FDFFF",
+    readStartAddr: "0x00001000",
+    readEndAddr: "0x00010000",
+  });
+  const capacityError = "End address exceeds the flash capacity (0x00200000).";
+  const eraseEnd = page.locator("#erase-end");
+  const eraseButton = page.getByRole("button", {
+    name: "Start erase",
+    exact: true,
+  });
+  await expect(eraseEnd).toHaveValue("0x007FDFFF");
+  await expect(page.locator("#erase-range-error")).toHaveText(capacityError);
+  await expect(eraseButton).toBeDisabled();
+  await expect(eraseEnd).toHaveAttribute(
+    "aria-describedby",
+    "erase-range-error",
+  );
+  await page.getByRole("button", { name: "Advanced features" }).click();
+  await page
+    .getByRole("button", { name: "Erase firmware (preserve device data)" })
+    .click();
+  await expect(page.locator("#erase-range-error")).toHaveCount(0);
+  await expect(eraseButton).toBeEnabled();
+
+  await page.getByRole("tab", { name: "Read", exact: true }).click();
+  const readEnd = page.locator("#read-end");
+  const readButton = page.getByRole("button", {
+    name: "Start read",
+    exact: true,
+  });
+  await expect(page.locator("#read-start")).toHaveValue("0x00001000");
+  await expect(readEnd).toHaveValue("0x00010000");
+  await expect(readButton).toBeEnabled();
+  await readEnd.fill("0x00800000");
+  await expect(page.locator("#read-range-error")).toHaveText(capacityError);
+  await expect(readButton).toBeDisabled();
+  expect(state.jobs).toBe(0);
+});
 
 async function noHorizontalOverflow(page: Page) {
   expect(
@@ -352,6 +436,7 @@ test("reboot control dropdown opens without scanning and updates while expanded"
 }) => {
   const state = await openWorkflow(page, "/serial-debug");
   await expect(page.locator("#sd-port")).toContainText("MOCK_PORT_1");
+  await page.locator(".device-menu summary").click();
   await page.getByRole("button", { name: "Change", exact: true }).click();
   const port = page.getByRole("combobox", {
     name: "Control port",
@@ -458,12 +543,12 @@ for (const locale of ["en", "zh-CN"])
       await expect.poll(() => state.sent).toEqual([[0xe4, 0xb8, 0xad, 13, 10]]);
       await page.locator(".mode-btn").filter({ hasText: "Hex" }).click();
       await input.fill("41, 42; F!");
+      await expect(send).toBeDisabled();
+      await input.fill("0x41, 0x42");
       await expect(preview).toContainText(
         locale === "en" ? "2 bytes" : "2 字节",
       );
-      await expect(preview).toContainText(
-        locale === "en" ? "1 trailing Hex" : "忽略末尾 1",
-      );
+      await expect(preview).toContainText("41 42");
       await send.click();
       await expect.poll(() => state.sent.at(-1)).toEqual([65, 66]);
       await page.locator(".history-wrap > button").click();
@@ -583,3 +668,80 @@ for (const locale of ["en", "zh-CN"])
       await expect(card).toHaveCount(0);
     });
   }
+
+for (const [locale, theme, width, height] of [
+  ["zh-CN", "light", 1380, 880],
+  ["en", "dark", 1024, 680],
+] as const) {
+  test(`flash diagnosis follows the failed segment and clears on retry ${locale}`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height });
+    const state = await openWorkflow(page, "/flash", locale, theme, {
+      activeTab: "flash",
+      selectedBaudRate: 921600,
+    });
+    const zh = locale === "zh-CN";
+    for (let index = 0; index < 2; index++) {
+      if (index)
+        await page
+          .getByRole("button", { name: zh ? /添加烧录分段/ : /add segment/i })
+          .click();
+      const chooser = page.waitForEvent("filechooser");
+      await page
+        .locator(".segment-layout:visible .ops-browse-btn")
+        .nth(index)
+        .click();
+      await (
+        await chooser
+      ).setFiles({
+        name: index ? "application.bin" : "bootloader.bin",
+        mimeType: "application/octet-stream",
+        buffer: Buffer.alloc(index ? 1048576 : 262144, 0x55),
+      });
+      await expect(page.locator(".flash-map .region")).toHaveCount(index + 1);
+    }
+    state.outcome = "error";
+    state.errorMessage =
+      "Flash verification failed: device CRC 0x0F33, expected 0x1C44";
+    state.phases = [
+      { write_segment: { current: 2, total: 2 } },
+      "write",
+      "verify",
+    ];
+    const submit = page.getByRole("button", {
+      name: zh ? "开始烧录" : "Start flash",
+      exact: true,
+    });
+    await submit.click();
+    const panel = page.locator(".flash-diagnosis");
+    await expect(panel).toContainText(zh ? "第 2/2 段" : "Segment 2/2");
+    await expect(panel).toContainText(
+      zh ? "写入数据校验未通过" : "Flash verification failed",
+    );
+    await expect(panel.locator(".result-message")).toBeHidden();
+    await expect(panel.locator("h3 + p")).toBeInViewport({ ratio: 1 });
+    await page.mouse.move(0, 0);
+    await page.screenshot({
+      path: testInfo.outputPath("diagnosis-" + locale + ".png"),
+      animations: "disabled",
+    });
+    await panel.locator("summary").click();
+    await expect(panel.locator(".result-message")).toHaveText(
+      state.errorMessage,
+    );
+    state.phases = ["handshake"];
+    state.errorMessage = "T5AI did not answer the download-mode handshake";
+    await submit.click();
+    await expect(panel).toContainText(
+      zh ? "下载握手未完成" : "Download handshake failed",
+    );
+    await expect(panel).not.toContainText("2/2");
+    await expect(panel.locator(".result-message")).toBeHidden();
+    state.outcome = "success";
+    await submit.click();
+    await expect(page.locator(".aside-alert-success")).toBeVisible();
+    await expect(panel).toHaveCount(0);
+    expect(state.jobs).toBe(3);
+  });
+}

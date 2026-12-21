@@ -1,5 +1,20 @@
+import { serialPortDiscovery } from "@/features/serial-port-indicators/discovery";
+import { useSerialDevicesStore } from "@/stores/serial-devices";
+import {
+  SD_WORKSPACE_VERSION,
+  loadSerialDebugWorkspace,
+  saveSerialDebugWorkspace,
+  type SerialDebugWorkspaceSerialized,
+} from "./serial-debug-workspace";
 import { defineStore } from "pinia";
-import { computed, ref, shallowRef, triggerRef, watch } from "vue";
+import {
+  onScopeDispose,
+  computed,
+  ref,
+  shallowRef,
+  triggerRef,
+  watch,
+} from "vue";
 import {
   CHIP_COLORS,
   COMMON_BAUD_RATES,
@@ -11,7 +26,6 @@ import {
   FILTER_LIVE_REFRESH_MS,
   FILTER_PAGE_SIZE,
   MAX_PENDING_LINE_BYTES,
-  MAX_FAVORITE_COMMANDS,
   MAX_VISIBLE_LOG_WINDOW_LINES,
   DEFAULT_VISIBLE_LOG_WINDOW_LINES,
   DEFAULT_ARCHIVE_LIMIT_MIB,
@@ -19,11 +33,7 @@ import {
   AUTO_SAVE_QUEUE_MAX_LINES,
 } from "@/features/serial-debug/constants";
 import { useSerialDebugHistory } from "@/features/serial-debug/useSerialDebugHistory";
-import {
-  limitSendHistory,
-  recordSendHistory,
-  sendHistoryKey,
-} from "@/features/serial-debug/send-history";
+import { useSerialDebugSend } from "@/features/serial-debug/useSerialDebugSend";
 import {
   chipManifest,
   rustPluginIdForChip,
@@ -33,7 +43,6 @@ import {
   normalizeChipId,
 } from "@/features/firmware-flash/constants";
 import { useFlashStore } from "@/stores/flash";
-import { parseHexInput } from "@/features/serial-debug/hex-format";
 import { archiveLineToLogLine } from "@/features/serial-debug/utils";
 import {
   archiveCapNoticeText,
@@ -47,8 +56,6 @@ import type {
   DebugConfig,
   DebugLogLine,
   HexBytesPerRow,
-  SendMode,
-  SendHistoryEntry,
   SerialDebugFilterLinePage,
   SerialDebugFilterStats,
   SerialDebugFilterUpdatePayload,
@@ -164,6 +171,7 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
   const opening = ref(false);
   const port = ref("");
   const flashStore = useFlashStore();
+  const devices = useSerialDevicesStore();
   // null = follow flash chip default; number = user's explicit choice (persisted).
   const baudRateUserOverride = ref<number | null>(null);
   const _baudRateInternal = ref<number>(
@@ -181,6 +189,15 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
   const parity = ref(DEFAULT_PARITY);
   const stopBits = ref(DEFAULT_STOP_BITS);
   const autoRelease = ref(false);
+  const autoReconnect = ref(false),
+    retryPort = ref("");
+  watch(
+    [port, autoReconnect],
+    () => {
+      retryPort.value = "";
+    },
+    { flush: "sync" },
+  );
   const pendingResume = ref(false);
   const rebootControlPort = ref("");
   const rebootChipId = ref("");
@@ -307,23 +324,29 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
   let activeFilterRefreshPending = false;
 
   // ── send ─────────────────────────────────────────────────────────────
-  const sendMode = ref<SendMode>("ascii");
-  const sendAppendCrlf = ref(true);
-  const sendInput = ref("");
-  const sendHistory = ref<SendHistoryEntry[]>([]);
-  const sending = ref(false);
-  const sendError = ref<
-    { kind: "invalidHex" } | { kind: "failed"; message: string } | null
-  >(null);
-  let sendDraftRevision = 0;
-  watch(
-    [sendInput, sendMode, sendAppendCrlf],
-    () => {
-      sendDraftRevision += 1;
-      sendError.value = null;
-    },
-    { flush: "sync" },
-  );
+  const rxBytes = ref(0),
+    txBytes = ref(0);
+
+  const {
+    sendMode,
+    sendAppendCrlf,
+    singleEnding,
+    ending,
+    tail,
+    sendInput,
+    sendHistory,
+    sending,
+    sendError,
+    send,
+    toggleFavoriteCommand,
+    renameHistoryCommand,
+    deleteHistoryCommand,
+  } = useSerialDebugSend({
+    canSend: () => open.value && !opening.value && !backendStopPromise,
+    write: (bytes) => transport.send(bytes),
+    reportFailure: (msg) =>
+      appendSysLine(t("serialDebug.err.sendFailed", { msg })),
+  });
 
   // ── hex popup ────────────────────────────────────────────────────────
   const hexPopup = ref<{
@@ -343,7 +366,6 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
   const transport = serialDebugTransport();
   let unsubscribeChunk: (() => void) | null = null;
   let unsubscribeDisconnect: (() => void) | null = null;
-  let unsubscribeFilterUpdated: (() => void) | null = null;
   let unsubscribeArchiveCapped: (() => void) | null = null;
   let unsubscribeChunksDropped: (() => void) | null = null;
   let backendStopPromise: Promise<void> | null = null;
@@ -633,6 +655,8 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
       // (archivedBefore, archivedBefore + appended].
       const archivedBefore = chunk.archivedBefore ?? UNARCHIVED;
       const dir = chunk.direction as "tx" | "rx";
+      if (dir === "rx") rxBytes.value += chunk.bytes.length;
+      else txBytes.value += chunk.bytes.length;
       const p = pending[dir];
       appendPendingBytes(p, chunk.bytes);
       while (true) {
@@ -752,6 +776,40 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     );
   }
 
+  function resetArchiveView() {
+    lines.value = [];
+    receivedLineCount.value = 0;
+    rxBytes.value = txBytes.value = 0;
+    archiveLimitReached.value = false;
+    filterReadError.value = null;
+    pendingPreview.value = [];
+    // A clear starts a new archive session whose line numbers restart at 1, so
+    // every anchor the history window holds points at the wrong lines.
+    exitHistoryMode();
+    resetPendingBuffer(pending.tx);
+    resetPendingBuffer(pending.rx);
+    queuedChunks.length = 0;
+    autoSaveBackfilledUntil = null;
+    filterStatsById.value = Object.fromEntries(
+      Object.entries(filterStatsById.value).map(([id, stats]) => [
+        id,
+        {
+          ...stats,
+          status: "complete",
+          scannedUntilLineNo: 0,
+          totalLinesSnapshot: 0,
+          totalMatches: 0,
+          error: null,
+        },
+      ]),
+    );
+    filterPagesById.value = {};
+    archiveLineIds = new Map();
+    activeFilterLoading.value = false;
+    activeFilterFullyLoaded.value = true;
+    activeFilterPinned.value = false;
+  }
+
   async function clear(): Promise<void> {
     // Invalidate exports and filter reads at the start, even if auto-save or
     // the backend later refuses the clear.
@@ -811,36 +869,7 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
       finalizePendingLine("rx", UNARCHIVED);
       dropPendingAutoSaveLinesThrough(autoSaveBoundary);
 
-      lines.value = [];
-      receivedLineCount.value = 0;
-      archiveLimitReached.value = false;
-      filterReadError.value = null;
-      pendingPreview.value = [];
-      // A clear starts a new archive session whose line numbers restart at 1, so
-      // every anchor the history window holds points at the wrong lines.
-      exitHistoryMode();
-      resetPendingBuffer(pending.tx);
-      resetPendingBuffer(pending.rx);
-      queuedChunks.length = 0;
-      autoSaveBackfilledUntil = null;
-      filterStatsById.value = Object.fromEntries(
-        Object.entries(filterStatsById.value).map(([id, stats]) => [
-          id,
-          {
-            ...stats,
-            status: "complete",
-            scannedUntilLineNo: 0,
-            totalLinesSnapshot: 0,
-            totalMatches: 0,
-            error: null,
-          },
-        ]),
-      );
-      filterPagesById.value = {};
-      archiveLineIds = new Map();
-      activeFilterLoading.value = false;
-      activeFilterFullyLoaded.value = true;
-      activeFilterPinned.value = false;
+      resetArchiveView();
     } finally {
       // Also invalidates exports started while the backend clear was pending,
       // and makes exports opened during an auto-save failure stale as it exits.
@@ -1105,12 +1134,10 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
       }
       unsubscribeChunk?.();
       unsubscribeDisconnect?.();
-      unsubscribeFilterUpdated?.();
       unsubscribeArchiveCapped?.();
       unsubscribeChunksDropped?.();
       unsubscribeChunk = null;
       unsubscribeDisconnect = null;
-      unsubscribeFilterUpdated = null;
       unsubscribeArchiveCapped = null;
       unsubscribeChunksDropped = null;
       cancelActiveFilterRefresh();
@@ -1138,8 +1165,97 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     return body;
   }
 
+  onScopeDispose(
+    transport.onFilterUpdated((payload) => {
+      filterStatsById.value = {
+        ...filterStatsById.value,
+        [payload.def.id]: payload.stats,
+      };
+      const isActive = activeChipId.value === payload.def.id;
+      if (isActive && payload.stats.status === "complete") {
+        scheduleActiveFilterRefresh();
+      }
+    }),
+  );
+
+  const stopSessionListener = transport.onSessionReplaced?.(restoreWebSession);
+  if (stopSessionListener) onScopeDispose(stopSessionListener);
+
+  // A second socket can replace the first while its filters are still being
+  // rebuilt. Carry unfinished definitions forward, never stale backend IDs.
+  let pendingRestore: { chip: WatchChip; selected: boolean }[] = [];
+  let socketGeneration = 0;
+  onScopeDispose(() => {
+    socketGeneration++;
+  });
+  async function restoreWebSession() {
+    const generation = ++socketGeneration;
+    archiveSessionRevision.value++;
+    filterRequestGeneration.value++;
+    cancelActiveFilterRefresh();
+    if (chunkFlushTimer !== null) clearTimeout(chunkFlushTimer);
+    chunkFlushTimer = null;
+    flushQueuedChunks();
+    finalizePendingLine("tx", UNARCHIVED);
+    finalizePendingLine("rx", UNARCHIVED);
+    pendingRestore = [
+      ...watchChips.value.map((chip) => ({
+        chip,
+        selected: chip.id === activeChipId.value,
+      })),
+      ...pendingRestore.filter(
+        ({ chip }) =>
+          !watchChips.value.some(
+            (current) =>
+              current.keyword === chip.keyword &&
+              current.useRegex === chip.useRegex,
+          ),
+      ),
+    ];
+    activeChipId.value = null;
+    watchChips.value = [];
+    filterStatsById.value = {};
+    resetArchiveView();
+    void appendSysLine(t("serialDebug.log.sessionReplaced"));
+    await applyArchiveLimit();
+    // Try each definition once per socket. If the socket closes during the
+    // request, keep the failed definition for the next connection.
+    const attempts = pendingRestore.length;
+    for (let i = 0; i < attempts && generation === socketGeneration; i++) {
+      const { chip, selected } = pendingRestore[0];
+      try {
+        const { def, stats } = await transport.addFilter(
+          chip.keyword,
+          chip.useRegex,
+          chip.color,
+        );
+        if (generation !== socketGeneration) return;
+        pendingRestore.shift();
+        watchChips.value.push(def);
+        filterStatsById.value[def.id] ??= stats;
+        if (selected && !activeChipId.value) activeChipId.value = def.id;
+      } catch (error) {
+        if (generation !== socketGeneration) return;
+        pendingRestore.shift();
+        pendingRestore.push({ chip, selected });
+        void appendSysLine(
+          t("serialDebug.log.filterRestoreFailed", {
+            keyword: chip.keyword,
+            error: String(error),
+          }),
+        );
+      }
+    }
+    if (generation === socketGeneration && activeChipId.value)
+      await loadActiveFilterTail();
+  }
+
   async function openPort(): Promise<void> {
     if (open.value || opening.value) return;
+    if (devices.mismatch("debug", port.value)) {
+      void appendSysLine(t("devices.mismatch"));
+      return;
+    }
     if (!port.value.trim() || currentBaud() <= 0) {
       void appendSysLine(t("serialDebug.err.invalidConfig"));
       return;
@@ -1147,9 +1263,11 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     opening.value = true;
     resumeAfterFlashRelease = false;
     const pm = usePortManagerStore();
+    const cfg = buildConfig();
+    const target = cfg.port;
     const outcome = await pm.acquire({
       id: "serial-debug",
-      port: port.value,
+      port: target,
       onReleaseRequest: async (requester) => {
         const approved = autoRelease.value
           ? true
@@ -1174,6 +1292,13 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
         await stopBackendSession().finally(() => {
           // Keep the auto-save session alive until close acknowledgement and
           // final batch draining have completed.
+          // Pin the target before the idle watcher can select another device.
+          if (
+            reason === "unplugged" &&
+            autoReconnect.value &&
+            port.value === target
+          )
+            retryPort.value = target;
           open.value = false;
           opening.value = false;
         });
@@ -1201,7 +1326,7 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
       void appendSysLine(
         t("serialDebug.log.disconnectedWith", { reason: p.reason }),
       );
-      pm.notifyUnplugged(port.value);
+      pm.notifyUnplugged(target);
     });
     // Live view only — deliberately not appendSysLine(): the archive already
     // holds the sentinel this line is the translation of, and writing it back
@@ -1225,39 +1350,33 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
       transport.onChunksDropped?.(({ droppedBytes, archivedBefore }) => {
         handleChunksDropped(droppedBytes, archivedBefore ?? UNARCHIVED);
       }) ?? null;
-    unsubscribeFilterUpdated = transport.onFilterUpdated((payload) => {
-      filterStatsById.value = {
-        ...filterStatsById.value,
-        [payload.def.id]: payload.stats,
-      };
-      const isActive = activeChipId.value === payload.def.id;
-      if (isActive && payload.stats.status === "complete") {
-        scheduleActiveFilterRefresh();
-      }
-    });
-    const cfg = buildConfig();
     try {
+      if (devices.bindings.debug) {
+        serialPortDiscovery.invalidate();
+        await serialPortDiscovery.listPorts();
+        if (port.value !== target || devices.mismatch("debug", target))
+          throw new Error(t("devices.mismatch"));
+      }
       await transport.open(cfg);
+      retryPort.value = "";
       open.value = true;
       await appendSysLine(
         t("serialDebug.log.connected", {
-          port: port.value,
-          baud: currentBaud(),
+          port: target,
+          baud: cfg.baudRate,
         }),
       );
-      rLog.info(`[SerialDebug] opened ${port.value} @ ${currentBaud()}`);
+      rLog.info(`[SerialDebug] opened ${target} @ ${cfg.baudRate}`);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       await appendSysLine(t("serialDebug.err.openFailedWith", { msg }));
-      pm.release(port.value, "serial-debug");
+      pm.release(target, "serial-debug");
       unsubscribeChunk?.();
       unsubscribeDisconnect?.();
-      unsubscribeFilterUpdated?.();
       unsubscribeArchiveCapped?.();
       unsubscribeChunksDropped?.();
       unsubscribeChunk = null;
       unsubscribeDisconnect = null;
-      unsubscribeFilterUpdated = null;
       unsubscribeArchiveCapped = null;
       unsubscribeChunksDropped = null;
     } finally {
@@ -1324,89 +1443,6 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     }
   }
 
-  async function send(): Promise<boolean> {
-    if (!open.value || sending.value) return false;
-    const raw = sendInput.value;
-    if (!raw) return false;
-    const mode = sendMode.value;
-    const appendCrlf = sendAppendCrlf.value;
-    const draftRevision = sendDraftRevision;
-    sending.value = true;
-    sendError.value = null;
-    try {
-      let bytes: Uint8Array;
-      if (mode === "hex") {
-        const r = parseHexInput(raw);
-        bytes = r.bytes;
-        if (r.ignoredCount > 0) {
-          await appendSysLine(
-            t("serialDebug.send.hexParseIgnored", { n: r.ignoredCount }),
-          );
-        }
-        if (bytes.length === 0) {
-          if (sendDraftRevision === draftRevision) {
-            sendError.value = { kind: "invalidHex" };
-          }
-          return false;
-        }
-      } else {
-        const withTail = appendCrlf ? raw + "\r\n" : raw;
-        bytes = new TextEncoder().encode(withTail);
-      }
-      await transport.send(bytes);
-      sendHistory.value = recordSendHistory(
-        sendHistory.value,
-        raw,
-        mode,
-        appendCrlf,
-        Date.now(),
-      );
-      if (sendDraftRevision === draftRevision) sendInput.value = "";
-      return true;
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      if (sendDraftRevision === draftRevision)
-        sendError.value = { kind: "failed", message: msg };
-      await appendSysLine(t("serialDebug.err.sendFailed", { msg }));
-      return false;
-    } finally {
-      sending.value = false;
-    }
-  }
-
-  function toggleFavoriteCommand(key: string): boolean {
-    const entry = sendHistory.value.find(
-      (item) => sendHistoryKey(item) === key,
-    );
-    if (!entry) return false;
-    if (
-      !entry.favorite &&
-      sendHistory.value.filter((item) => item.favorite).length >=
-        MAX_FAVORITE_COMMANDS
-    )
-      return false;
-    sendHistory.value = limitSendHistory(
-      sendHistory.value.map((item) =>
-        item === entry ? { ...item, favorite: !item.favorite } : item,
-      ),
-    );
-    return true;
-  }
-
-  function renameHistoryCommand(key: string, name: string): void {
-    sendHistory.value = sendHistory.value.map((item) =>
-      sendHistoryKey(item) === key
-        ? { ...item, name: name.trim().slice(0, 80) }
-        : item,
-    );
-  }
-
-  function deleteHistoryCommand(key: string): void {
-    sendHistory.value = sendHistory.value.filter(
-      (item) => sendHistoryKey(item) !== key,
-    );
-  }
-
   // ── chip actions ──────────────────────────────────────────────────────
 
   async function addChip(
@@ -1442,7 +1478,7 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     watchChips.value.push(payload.def);
     filterStatsById.value = {
       ...filterStatsById.value,
-      [payload.def.id]: payload.stats,
+      [payload.def.id]: filterStatsById.value[payload.def.id] ?? payload.stats,
     };
     filterRequestGeneration.value += 1;
     activeChipId.value = payload.def.id;
@@ -1649,10 +1685,10 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     };
   }
 
-  async function loadWorkspace(): Promise<void> {
-    const { loadSerialDebugWorkspace } =
-      await import("./serial-debug-workspace");
-    const data = await loadSerialDebugWorkspace();
+  async function loadWorkspace(
+    snapshot?: SerialDebugWorkspaceSerialized,
+  ): Promise<void> {
+    const data = snapshot ?? (await loadSerialDebugWorkspace());
     if (!data) return;
     port.value = data.port;
     if (data.baudRate === null) {
@@ -1693,6 +1729,7 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     showDirBadge.value = data.showDirBadge ?? true;
     sendMode.value = data.sendMode;
     sendAppendCrlf.value = data.sendAppendCrlf;
+    singleEnding.value = data.singleEnding;
     sendHistory.value = data.sendHistory;
     // The archive is created at app start with the compile-time default, so the
     // restored value has to be pushed down once the workspace is known. The
@@ -1700,65 +1737,40 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     await applyArchiveLimit();
   }
 
-  function startWorkspacePersistence(): void {
+  function buildWorkspaceSnapshot(): SerialDebugWorkspaceSerialized {
+    return {
+      v: SD_WORKSPACE_VERSION,
+      port: port.value,
+      baudRate: baudRateUserOverride.value,
+      customBaudRate: customBaudRate.value,
+      dataBits: dataBits.value,
+      parity: parity.value,
+      stopBits: stopBits.value,
+      autoRelease: autoRelease.value,
+      hexView: hexView.value,
+      hexBytesPerRow: hexBytesPerRow.value,
+      ansiEnabled: ansiEnabled.value,
+      logFontSize: logFontSize.value,
+      logWindowLines: logWindowLines.value,
+      archiveLimitMib: archiveLimitMib.value,
+      autoSave: autoSave.value,
+      autoSaveDir: autoSaveDir.value,
+      autoSaveTimestamp: autoSaveTimestamp.value,
+      showTimestamp: showTimestamp.value,
+      showDirBadge: showDirBadge.value,
+      sendMode: sendMode.value,
+      sendAppendCrlf: sendAppendCrlf.value,
+      singleEnding: singleEnding.value,
+      sendHistory: sendHistory.value,
+    };
+  }
+  function startWorkspacePersistence(save = saveSerialDebugWorkspace): void {
     if (persistStarted) return;
     persistStarted = true;
-    void import("./serial-debug-workspace").then(
-      ({ saveSerialDebugWorkspace, SD_WORKSPACE_VERSION }) => {
-        const save = debounce(() => {
-          void saveSerialDebugWorkspace({
-            v: SD_WORKSPACE_VERSION,
-            port: port.value,
-            baudRate: baudRateUserOverride.value,
-            customBaudRate: customBaudRate.value,
-            dataBits: dataBits.value,
-            parity: parity.value,
-            stopBits: stopBits.value,
-            autoRelease: autoRelease.value,
-            hexView: hexView.value,
-            hexBytesPerRow: hexBytesPerRow.value,
-            ansiEnabled: ansiEnabled.value,
-            logFontSize: logFontSize.value,
-            logWindowLines: logWindowLines.value,
-            archiveLimitMib: archiveLimitMib.value,
-            autoSave: autoSave.value,
-            autoSaveDir: autoSaveDir.value,
-            autoSaveTimestamp: autoSaveTimestamp.value,
-            showTimestamp: showTimestamp.value,
-            showDirBadge: showDirBadge.value,
-            sendMode: sendMode.value,
-            sendAppendCrlf: sendAppendCrlf.value,
-            sendHistory: sendHistory.value,
-          });
-        }, 450);
-        watch(
-          () => [
-            port.value,
-            baudRate.value,
-            customBaudRate.value,
-            dataBits.value,
-            parity.value,
-            stopBits.value,
-            autoRelease.value,
-            hexView.value,
-            hexBytesPerRow.value,
-            ansiEnabled.value,
-            logFontSize.value,
-            logWindowLines.value,
-            archiveLimitMib.value,
-            sendMode.value,
-            sendAppendCrlf.value,
-            autoSave.value,
-            autoSaveDir.value,
-            autoSaveTimestamp.value,
-            showTimestamp.value,
-            showDirBadge.value,
-            [...sendHistory.value],
-          ],
-          save,
-          { deep: true },
-        );
-      },
+    watch(
+      buildWorkspaceSnapshot,
+      debounce(() => void save(buildWorkspaceSnapshot()), 450),
+      { deep: true },
     );
   }
 
@@ -1805,6 +1817,8 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     parity,
     stopBits,
     autoRelease,
+    autoReconnect,
+    retryPort,
     pendingResume,
     rebootControlPort,
     rebootChipId,
@@ -1839,6 +1853,10 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     historyEntryOffsetLines,
     sendMode,
     sendAppendCrlf,
+    ending,
+    tail,
+    rxBytes,
+    txBytes,
     sendInput,
     sendHistory,
     toggleFavoriteCommand,
@@ -1891,6 +1909,7 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     exitHistoryMode,
     increaseFontSize,
     decreaseFontSize,
+    buildWorkspaceSnapshot,
     loadWorkspace,
     startWorkspacePersistence,
     pickAutoSaveDir,

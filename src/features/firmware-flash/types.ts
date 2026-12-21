@@ -16,20 +16,35 @@ export interface FlashOperationSnapshot {
   authRead: boolean;
 }
 
+export interface FlashFailure {
+  raw: string;
+  phase?: string;
+  segment?: { current: number; total: number };
+}
+
 export interface FlashOperationResult extends FlashOperationSnapshot {
   status: "success" | "error" | "cancelled";
   elapsedSecs: number | null;
   message: string;
+  failure?: FlashFailure;
 }
 
 export type ErasePresetKind = "authInfo" | "fullChipNoRf" | "fullChip";
 
+// Mirrors tyutool_core::FirmwareInspection.
+export interface FirmwareInspection {
+  size: number;
+  sha256: string;
+  espId: number | null;
+}
+
 export interface FlashSegment {
+  inspection?: FirmwareInspection;
+  inspecting?: boolean;
+  expectedSha256?: string;
   id: string;
   firmwarePath: string;
   firmwareFile: File | null;
-  /** Last measured file size; absent when a restored path has not been inspected. */
-  firmwareSize?: number;
   startAddr: string;
   endAddr: string;
 }

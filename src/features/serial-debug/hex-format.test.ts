@@ -3,6 +3,7 @@ import {
   formatHexDump,
   formatHexDumpFromChunks,
   parseHexInput,
+  crc16Modbus,
 } from "./hex-format";
 
 describe("formatHexDump", () => {
@@ -54,6 +55,9 @@ describe("formatHexDump", () => {
   });
 });
 
+it("matches the CRC-16/MODBUS check value", () => {
+  expect(crc16Modbus(new TextEncoder().encode("123456789"))).toBe(0x4b37);
+});
 describe("parseHexInput", () => {
   it("parses whitespace-separated pairs", () => {
     expect(Array.from(parseHexInput("AA BB cc").bytes)).toEqual([
@@ -67,21 +71,25 @@ describe("parseHexInput", () => {
     ]);
   });
 
-  it("ignores non-hex characters", () => {
+  it("accepts comma and semicolon delimiters", () => {
     const r = parseHexInput("AA,BB;CC \t dd");
     expect(Array.from(r.bytes)).toEqual([0xaa, 0xbb, 0xcc, 0xdd]);
-    expect(r.ignoredCount).toBe(0);
+    expect(r.invalid).toBe(false);
   });
 
-  it("drops a trailing half byte and reports ignoredCount=1", () => {
-    const r = parseHexInput("AA BB C");
-    expect(Array.from(r.bytes)).toEqual([0xaa, 0xbb]);
-    expect(r.ignoredCount).toBe(1);
+  it.each(["AA BB C", "AA ZZ BB", "0x", "0x555", "AA!BB", "A B"])(
+    "rejects malformed frames %s",
+    (input) => {
+      expect(parseHexInput(input).bytes).toHaveLength(0);
+      expect(parseHexInput(input).invalid).toBe(true);
+    },
+  );
+  it("parses prefixed bytes without introducing zeros", () => {
+    expect([...parseHexInput("0x55, 0XAA").bytes]).toEqual([85, 170]);
   });
-
   it("handles empty input", () => {
     const r = parseHexInput("");
     expect(r.bytes.length).toBe(0);
-    expect(r.ignoredCount).toBe(0);
+    expect(r.invalid).toBe(true);
   });
 });

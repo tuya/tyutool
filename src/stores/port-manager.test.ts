@@ -127,6 +127,29 @@ describe("port-manager", () => {
     expect(pm.resumeCandidate("/dev/ttyUSB0")).toBeNull();
   });
 
+  it("denies a stale flash handoff when a replugged port has a new owner", async () => {
+    const pm = usePortManagerStore();
+    let finishClose!: () => void;
+    const closing = new Promise<void>((resolve) => {
+      finishClose = resolve;
+    });
+    const onReleased = vi.fn(() => closing);
+    await pm.acquire(makeClaim("serial-debug", "COM7", { onReleased }));
+    const pending = pm.acquire(makeClaim("flash", "COM7"));
+    await Promise.resolve();
+    expect(onReleased).toHaveBeenCalledWith("requested");
+    expect(pm.currentOwner("COM7")).toBe("serial-debug");
+
+    pm.notifyUnplugged("COM7");
+    expect(pm.hasClaims()).toBe(true);
+    expect(await pm.acquire(makeClaim("batch", "COM7"))).toBe("ok");
+    finishClose();
+    expect(await pending).toBe("denied");
+    expect(pm.currentOwner("COM7")).toBe("batch");
+    pm.release("COM7", "batch");
+    expect(pm.hasClaims()).toBe(false);
+  });
+
   it("when two concurrent acquires pass onReleaseRequest, only the first wins", async () => {
     const pm = usePortManagerStore();
     let resolveDialog1: (v: boolean) => void;

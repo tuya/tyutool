@@ -20,7 +20,9 @@ const { t, tauriMode, saveDialog, invokeTauri } = vi.hoisted(() => ({
   saveDialog: vi.fn(
     async (..._args: unknown[]) => "/tmp/serial-debug.txt" as string | null,
   ),
-  invokeTauri: vi.fn(async (..._args: unknown[]) => undefined),
+  invokeTauri: vi.fn(
+    async (..._args: unknown[]): Promise<unknown> => undefined,
+  ),
 }));
 
 vi.mock("vue-i18n", () => ({
@@ -389,6 +391,46 @@ describe("SerialDebugLogView auto-scroll", () => {
     expect(host!.querySelector(".search-input")).toBeNull();
   });
 
+  it("commits binary export only after the last RX bytes", async () => {
+    tauriMode.value = true;
+    const transport = fakeTransport();
+    transport.readSessionPage = async () => ({
+      start: 0,
+      totalLines: 1,
+      items: [
+        {
+          lineNo: 1,
+          tsMs: 1,
+          direction: "rx",
+          text: "",
+          rawBytes: [0, 255, 10],
+        },
+      ],
+      pending: [
+        { lineNo: 0, tsMs: 2, direction: "rx", text: "", rawBytes: [13] },
+      ],
+    });
+    __setSerialDebugTransportForTest(transport);
+    useSerialDebugStore().rxBytes = 4;
+    invokeTauri.mockImplementation(async (command) =>
+      command === "begin_serial_export" ? "save-1" : undefined,
+    );
+    mountComponent();
+    host!
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label="serialDebug.tools.raw"]',
+      )!
+      .click();
+    await vi.waitFor(() =>
+      expect(host!.textContent).toContain("serialDebug.log.exportSuccess"),
+    );
+    expect(invokeTauri.mock.calls.slice(-3)).toEqual([
+      ["write_serial_export", { id: "save-1", chunk: [0, 255, 10] }],
+      ["write_serial_export", { id: "save-1", chunk: [13] }],
+      ["finish_serial_export", { id: "save-1", commit: true }],
+    ]);
+  });
+
   it("locks export before the save dialog and makes a failed write retryable", async () => {
     tauriMode.value = true;
     sessionArchiveTotal = 1;
@@ -403,7 +445,7 @@ describe("SerialDebugLogView auto-scroll", () => {
         }),
     );
     invokeTauri.mockImplementation(async (cmd) => {
-      if (cmd === "write_text_file") throw new Error("disk full");
+      if (cmd === "write_serial_export") throw new Error("disk full");
     });
     mountComponent();
     const button = host!.querySelector<HTMLButtonElement>(
@@ -419,6 +461,10 @@ describe("SerialDebugLogView auto-scroll", () => {
       expect(host!.textContent).toContain("serialDebug.log.exportFailed"),
     );
     expect(button.disabled).toBe(false);
+    expect(invokeTauri).toHaveBeenCalledWith(
+      "finish_serial_export",
+      expect.objectContaining({ commit: false }),
+    );
     invokeTauri.mockResolvedValue(undefined);
     button.click();
     await vi.waitFor(() =>
@@ -1657,7 +1703,7 @@ describe("SerialDebugLogView auto-scroll", () => {
     tauriMode.value = true;
     invokeTauri.mockImplementation(async (...args: unknown[]) => {
       const command = args[0];
-      if (command === "write_text_file") {
+      if (command === "write_serial_export") {
         markWriteStarted();
         await writeGate;
       }
@@ -1677,11 +1723,10 @@ describe("SerialDebugLogView auto-scroll", () => {
     await flush();
 
     expect(readSession).toHaveBeenCalledTimes(1);
-    expect(
-      invokeTauri.mock.calls.some(
-        ([command]) => command === "append_text_file",
-      ),
-    ).toBe(false);
+    expect(invokeTauri).toHaveBeenCalledWith(
+      "finish_serial_export",
+      expect.objectContaining({ commit: false }),
+    );
     expect(host!.querySelector('[role="alert"]')?.textContent).toContain(
       "serialDebug.log.exportCancelled",
     );

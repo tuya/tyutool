@@ -220,6 +220,7 @@ tyutool authorize -p /dev/ttyUSB0 -d esp32</pre>
       <hr>
 
       <h3 id="cmd-serve"><code>serve</code> — WebSocket server (dev/IDE mode)</h3>
+      <p>Use matching builds of <code>serve</code> and the web UI. Serial debug writes with a <code>request_id</code> receive <code>serial_debug_sent</code> after a successful port write, or an error with the same ID. This confirms the host write only. If disconnected before confirmation, check the device before retrying.</p>
       <pre>tyutool serve [--port &lt;PORT&gt;]</pre>
       <p>Starts a local WebSocket server for browser-based flash operations (used by tuyaopen-ide). Default port: <code>9527</code>.</p>
 

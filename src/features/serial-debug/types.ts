@@ -81,9 +81,13 @@ export interface SendHistoryEntry {
   /** null for text-only entries saved by older versions. */
   mode: SendMode | null;
   appendCrlf: boolean | null;
+  singleEnding?: "CR" | "LF";
   lastSentAt: number | null;
   sendCount: number;
   favorite: boolean;
+  group?: string;
+  confirmSend?: boolean;
+  quickOrder?: number;
   name: string;
 }
 export type HexBytesPerRow = 8 | 16 | 32;
@@ -142,6 +146,7 @@ export interface SerialDebugFilterLinePage {
 }
 
 export interface SerialDebugSessionPage {
+  pending?: SerialDebugLine[];
   totalLines: number;
   start: number;
   items: SerialDebugLine[];

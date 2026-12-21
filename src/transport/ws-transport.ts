@@ -120,32 +120,65 @@ export class WsTransport {
       }
     });
   }
+  private connectedBefore = false;
+  private sessionListeners = new Set<() => void>();
+  private filterListeners = new Set<
+    (payload: SerialDebugFilterUpdatePayload) => void
+  >();
+
+  onSessionReplaced(cb: () => void) {
+    this.sessionListeners.add(cb);
+    return () => {
+      this.sessionListeners.delete(cb);
+    };
+  }
+
+  onSerialDebugFilterUpdated(
+    cb: (payload: SerialDebugFilterUpdatePayload) => void,
+  ) {
+    this.filterListeners.add(cb);
+    this.ws?.addEventListener("message", this.handleSessionEvent);
+    return () => {
+      this.filterListeners.delete(cb);
+      if (!this.filterListeners.size && !this.serialPortsChanged.size)
+        this.ws?.removeEventListener("message", this.handleSessionEvent);
+    };
+  }
+
   private serialPortsChanged = new Set<() => void>();
 
   async onSerialPortsChanged(callback: () => void): Promise<() => void> {
     this.serialPortsChanged.add(callback);
     try {
       const ws = await this.connect();
-      ws.removeEventListener("message", this.handleSerialPortsChanged);
-      ws.addEventListener("message", this.handleSerialPortsChanged);
+      ws.removeEventListener("message", this.handleSessionEvent);
+      ws.addEventListener("message", this.handleSessionEvent);
     } catch (error) {
       this.serialPortsChanged.delete(callback);
       throw error;
     }
     return () => {
       this.serialPortsChanged.delete(callback);
-      if (!this.serialPortsChanged.size) {
-        this.ws?.removeEventListener("message", this.handleSerialPortsChanged);
+      if (!this.serialPortsChanged.size && !this.filterListeners.size) {
+        this.ws?.removeEventListener("message", this.handleSessionEvent);
       }
     };
   }
 
-  private handleSerialPortsChanged = (event: MessageEvent) => {
-    let message: { type?: string };
+  private handleSessionEvent = (event: MessageEvent) => {
+    let message: { type?: string } & Partial<SerialDebugFilterUpdatePayload>;
     try {
       message = JSON.parse(event.data as string) as typeof message;
     } catch {
       return;
+    }
+    if (
+      message.type === "serial_debug_filter_updated" &&
+      message.def &&
+      message.stats
+    ) {
+      for (const cb of this.filterListeners)
+        cb({ def: message.def, stats: message.stats });
     }
     if (message.type === "serial_ports_changed") {
       for (const callback of this.serialPortsChanged) callback();
@@ -156,6 +189,7 @@ export class WsTransport {
   private connectPromise: Promise<WebSocket> | null = null;
   private activeSerialDebugChunkHandler: ((ev: MessageEvent) => void) | null =
     null;
+  private detachDisconnect?: () => void;
   private activeSerialDebugCloseResolve: (() => void) | null = null;
   private serialDebugClosePromise: Promise<void> | null = null;
   private nextSerialDebugRequestId = 1;
@@ -166,7 +200,7 @@ export class WsTransport {
     return id;
   }
 
-  private closeCurrentConnection(): void {
+  closeCurrentConnection(): void {
     const ws = this.ws;
     this.ws = null;
     this.connectPromise = null;
@@ -186,21 +220,40 @@ export class WsTransport {
     this.connectPromise = new Promise<WebSocket>((resolve, reject) => {
       const url = wsUrl();
       const ws = new WebSocket(url);
-      if (this.serialPortsChanged.size) {
-        ws.addEventListener("message", this.handleSerialPortsChanged);
+      this.ws = ws;
+      if (this.serialPortsChanged.size || this.filterListeners.size) {
+        ws.addEventListener("message", this.handleSessionEvent);
       }
-      ws.onopen = () => {
-        this.ws = ws;
-        this.connectPromise = null;
-        resolve(ws);
-      };
-      ws.onerror = () =>
-        reject(new Error(`Cannot connect to tyutool-cli serve at ${url}`));
-      ws.onclose = () => {
+      const timeout = setTimeout(() => {
+        fail();
+        ws.close();
+      }, 10000);
+      const fail = () => {
+        clearTimeout(timeout);
+        ws.removeEventListener("message", this.handleSessionEvent);
         if (this.ws === ws) {
           this.ws = null;
           this.connectPromise = null;
         }
+        reject(new Error(i18n.global.t("serialDebug.tools.offline")));
+      };
+      ws.onopen = () => {
+        if (this.ws !== ws) {
+          ws.close();
+          return;
+        }
+        clearTimeout(timeout);
+        this.connectPromise = null;
+        resolve(ws);
+        // serve owns one archive per socket, even between port opens.
+        if (this.connectedBefore) {
+          for (const cb of this.sessionListeners) cb();
+        }
+        this.connectedBefore = true;
+      };
+      ws.onerror = fail;
+      ws.onclose = () => {
+        fail();
       };
     });
 
@@ -497,7 +550,6 @@ export class WsTransport {
       chunks: import("@/features/serial-debug/types").DebugChunk[],
     ) => void,
     onDisconnect: (reason: string) => void,
-    onFilterUpdated: (payload: SerialDebugFilterUpdatePayload) => void,
     onArchiveCapped: (
       payload: import("@/features/serial-debug/types").ArchiveCappedPayload,
     ) => void,
@@ -521,16 +573,48 @@ export class WsTransport {
         }
         switch (msg.type) {
           case "serial_debug_opened":
+            clearTimeout(deadline);
+            opened = true;
             ws.addEventListener("message", chunkHandler);
             ws.removeEventListener("message", handler);
             resolve();
             break;
           case "error":
-            ws.removeEventListener("message", handler);
-            reject(new Error(msg.message ?? "ws error"));
+            if (!(msg as { request_id?: string }).request_id)
+              fail(new Error(msg.message ?? "ws error"));
             break;
         }
       };
+      let opened = false;
+      const offline = () =>
+        new Error(i18n.global.t("serialDebug.tools.offline"));
+      const lost = () => {
+        if (!opened) return fail(offline());
+        detach();
+        ws.removeEventListener("message", chunkHandler);
+        this.activeSerialDebugChunkHandler = null;
+        if (!this.activeSerialDebugCloseResolve)
+          onDisconnect(offline().message);
+      };
+      const detach = () => {
+        ws.removeEventListener("close", lost);
+        ws.removeEventListener("error", lost);
+        this.detachDisconnect = undefined;
+      };
+      const fail = (err: unknown) => {
+        clearTimeout(deadline);
+        detach();
+        ws.removeEventListener("message", handler);
+        this.activeSerialDebugChunkHandler = null;
+        reject(err);
+      };
+      const deadline = setTimeout(() => {
+        fail(offline());
+        ws.close();
+      }, 10000);
+      this.detachDisconnect = detach;
+      ws.addEventListener("close", lost);
+      ws.addEventListener("error", lost);
       const chunkHandler = (ev: MessageEvent) => {
         try {
           const m = JSON.parse(ev.data as string) as {
@@ -538,8 +622,6 @@ export class WsTransport {
             chunk?: import("@/features/serial-debug/types").DebugChunk;
             chunks?: import("@/features/serial-debug/types").DebugChunk[];
             reason?: string;
-            def?: SerialDebugFilterUpdatePayload["def"];
-            stats?: SerialDebugFilterUpdatePayload["stats"];
             // snake_case on the wire like every other ServerMessage field.
             // (`archivedBefore` inside `chunk`/`chunks` is the exception: it is
             // flattened into the chunk object, which is camelCase already.)
@@ -552,8 +634,6 @@ export class WsTransport {
             onChunkBatch(m.chunks);
           else if (m.type === "serial_debug_disconnected")
             onDisconnect(m.reason ?? "");
-          else if (m.type === "serial_debug_filter_updated" && m.def && m.stats)
-            onFilterUpdated({ def: m.def, stats: m.stats });
           else if (
             m.type === "serial_debug_archive_capped" &&
             typeof m.limit_mib === "number"
@@ -578,7 +658,11 @@ export class WsTransport {
       };
       this.activeSerialDebugChunkHandler = chunkHandler;
       ws.addEventListener("message", handler);
-      ws.send(JSON.stringify({ type: "serial_debug_open", cfg }));
+      try {
+        ws.send(JSON.stringify({ type: "serial_debug_open", cfg }));
+      } catch (error) {
+        fail(error);
+      }
     });
   }
 
@@ -597,6 +681,7 @@ export class WsTransport {
 
   private async performSerialDebugClose(): Promise<void> {
     const ws = this.ws;
+    this.detachDisconnect?.();
     const handler = this.activeSerialDebugChunkHandler;
     if (!ws || !handler || ws.readyState !== WebSocket.OPEN) {
       if (ws && handler) ws.removeEventListener("message", handler);
@@ -612,6 +697,7 @@ export class WsTransport {
         done = true;
         ws.removeEventListener("close", closeListener);
         ws.removeEventListener("error", errorListener);
+        clearTimeout(deadline);
         this.activeSerialDebugCloseResolve = null;
         ws.removeEventListener("message", handler);
         this.activeSerialDebugChunkHandler = null;
@@ -631,6 +717,10 @@ export class WsTransport {
       };
       closeListener = fail as EventListener;
       errorListener = fail as EventListener;
+      const deadline = setTimeout(() => {
+        fail();
+        ws.close();
+      }, 10000);
       this.activeSerialDebugCloseResolve = finish;
       ws.addEventListener("close", closeListener, { once: true });
       ws.addEventListener("error", errorListener, { once: true });
@@ -644,9 +734,45 @@ export class WsTransport {
 
   async serialDebugSend(bytes: Uint8Array): Promise<void> {
     const ws = await this.connect();
-    ws.send(
-      JSON.stringify({ type: "serial_debug_send", bytes: Array.from(bytes) }),
-    );
+    const request_id = this.newSerialDebugRequestId("send");
+    await new Promise<void>((resolve, reject) => {
+      const finish = (error?: unknown) => {
+        clearTimeout(timer);
+        ws.removeEventListener("message", receive);
+        ws.removeEventListener("close", lost);
+        ws.removeEventListener("error", lost);
+        if (error) reject(error);
+        else resolve();
+      };
+      const lost = () =>
+        finish(new Error(i18n.global.t("serialDebug.tools.unconfirmed")));
+      const timer = setTimeout(lost, 10000);
+      const receive = (event: MessageEvent) => {
+        let msg;
+        try {
+          msg = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+        if (msg?.request_id !== request_id) return;
+        if (msg.type === "error") finish(new Error(msg.message));
+        if (msg.type === "serial_debug_sent") finish();
+      };
+      ws.addEventListener("message", receive);
+      ws.addEventListener("close", lost);
+      ws.addEventListener("error", lost);
+      try {
+        ws.send(
+          JSON.stringify({
+            type: "serial_debug_send",
+            bytes: Array.from(bytes),
+            request_id,
+          }),
+        );
+      } catch (error) {
+        finish(error);
+      }
+    });
   }
 
   async serialDebugSessionClear(): Promise<void> {

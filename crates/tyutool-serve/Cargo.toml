@@ -17,3 +17,7 @@ tyutool-core = { path = "../tyutool-core", features = ["serial-hotplug", "gd32h7
 
 [dev-dependencies]
 tyutool-core = { path = "../tyutool-core", features = ["mock-chip"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+nix = { version = "0.31", features = ["fs", "term"] }
+tempfile = "3"

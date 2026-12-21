@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick } from "vue";
+import FlashFailureDiagnosis from "./FlashFailureDiagnosis.vue";
 import { useI18n } from "vue-i18n";
 import { useFirmwareFlashContext } from "../context";
 import { PHASE_STYLES } from "../phase-styles";
@@ -13,7 +14,8 @@ const ctx = useFirmwareFlashContext();
 
 // Only destructure actions — ref state accessed via ctx.xxx for reactivity.
 const { clearLogs, copyLogs, resetFlash } = ctx;
-const emit = defineEmits<{ configure: [op: OpKind] }>();
+defineProps<{ expanded?: boolean }>();
+const emit = defineEmits<{ expand: []; configure: [op: OpKind] }>();
 const hasResult = computed(
   () => ctx.flashPhase === "success" || ctx.flashPhase === "error",
 );
@@ -74,14 +76,15 @@ watch(
   >
     <section
       v-if="hasResult"
-      class="flash-result aside-alert flex min-h-0 shrink-0 flex-col overflow-hidden rounded-xl p-3 text-xs lg:max-h-[55%]"
-      :class="
+      class="flash-result aside-alert flex min-h-0 shrink-0 flex-col overflow-hidden rounded-xl p-3 text-xs"
+      :class="[
+        ctx.operationResult?.failure ? 'lg:max-h-[65%]' : 'lg:max-h-[55%]',
         resultStatus === 'success'
           ? 'aside-alert-success'
           : resultStatus === 'cancelled'
             ? 'aside-alert-cancelled'
-            : 'aside-alert-error'
-      "
+            : 'aside-alert-error',
+      ]"
       :role="resultStatus === 'error' ? 'alert' : 'status'"
     >
       <div class="flex shrink-0 flex-wrap items-center gap-2">
@@ -113,7 +116,7 @@ watch(
         :aria-label="t('flash.result.details')"
       >
         <dl
-          v-if="ctx.operationResult"
+          v-if="ctx.operationResult && !ctx.operationResult.failure"
           class="mt-2 grid gap-x-3 gap-y-2 text-[var(--ty-text)]"
           :class="pathsExpanded ? 'grid-cols-2' : 'grid-cols-3'"
         >
@@ -165,7 +168,17 @@ watch(
             </dd>
           </div>
         </dl>
-        <p class="result-message mt-2 leading-relaxed">
+        <FlashFailureDiagnosis
+          v-if="ctx.operationResult?.failure"
+          :failure="ctx.operationResult.failure"
+        >
+          <p class="mt-2 select-text break-all text-[var(--ty-text-muted)]">
+            {{ t(`flash.chips.${ctx.operationResult.chipId}`) }} ·
+            {{ ctx.operationResult.port }} · {{ t("flash.baud") }}
+            {{ ctx.operationResult.baud }}
+          </p>
+        </FlashFailureDiagnosis>
+        <p v-else class="result-message mt-2 leading-relaxed">
           {{ ctx.operationResult?.message ?? ctx.flashMessage }}
         </p>
         <p
@@ -184,7 +197,7 @@ watch(
       </div>
       <div class="mt-2 flex shrink-0 flex-wrap gap-2">
         <button
-          v-if="ctx.operationResult"
+          v-if="ctx.operationResult && !ctx.operationResult.failure"
           type="button"
           class="ty-btn-secondary min-h-8 rounded-lg px-2.5 py-1.5 font-medium"
           :aria-expanded="pathsExpanded"
@@ -240,7 +253,11 @@ watch(
           :aria-label="t('flash.result.copyError')"
           :disabled="errorCopy.state.value === 'copying'"
           @click="
-            errorCopy.copy(ctx.operationResult?.message ?? ctx.flashMessage)
+            errorCopy.copy(
+              ctx.operationResult?.failure?.raw ||
+                ctx.operationResult?.message ||
+                ctx.flashMessage,
+            )
           "
         >
           {{
@@ -252,7 +269,7 @@ watch(
         <button
           type="button"
           class="ty-btn-secondary min-h-8 rounded-lg px-2.5 py-1.5 font-medium"
-          @click="resetFlash"
+          @click="resetFlash()"
         >
           {{ t("flash.clearResult") }}
         </button>
@@ -354,6 +371,15 @@ watch(
             aria-hidden="true"
           />
           {{ t("flash.logTitle") }}
+          <button
+            class="aside-log-btn rounded px-2 py-1 text-sm"
+            type="button"
+            :aria-label="t(expanded ? 'flash.restoreLog' : 'flash.expandLog')"
+            :title="t(expanded ? 'flash.restoreLog' : 'flash.expandLog')"
+            @click="emit('expand')"
+          >
+            {{ expanded ? "↙" : "↗" }}
+          </button>
         </div>
         <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <label

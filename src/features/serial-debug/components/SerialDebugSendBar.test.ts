@@ -85,22 +85,18 @@ describe("SerialDebugSendBar recovery", () => {
     await nextTick();
   }
 
-  it("previews the exact lenient Hex bytes and warns about an odd trailing digit", async () => {
+  it("blocks malformed input and previews normalized Hex", async () => {
     s.sendMode = "hex";
     await enterDraft("41, 42; F!");
-    const preview = host.querySelector(".send-preview")!;
-    expect(preview.textContent).toContain("2 bytes");
-    expect(preview.textContent).toContain("1 trailing Hex character ignored");
+    expect(sendButton().disabled).toBe(true);
+    expect(host.querySelector(".send-preview")?.textContent).toContain(
+      "complete Hex",
+    );
+    await enterDraft("0x41,0x42");
+    expect(host.querySelector(".send-preview")?.textContent).toContain("41 42");
     sendButton().click();
     await flush();
-    expect(write).toHaveBeenCalledWith(Uint8Array.of(0x41, 0x42));
-    await enterDraft("!");
-    expect(host.querySelector(".send-preview")?.textContent).toContain(
-      "Enter at least one complete Hex byte.",
-    );
-    expect(host.querySelector(".send-preview")?.textContent).not.toContain(
-      "trailing Hex",
-    );
+    expect(write).toHaveBeenCalledWith(Uint8Array.of(65, 66));
   });
 
   it("includes UTF-8 and the optional CRLF in the ASCII byte count", async () => {

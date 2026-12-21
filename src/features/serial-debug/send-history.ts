@@ -2,7 +2,12 @@ import { MAX_FAVORITE_COMMANDS, MAX_SEND_HISTORY } from "./constants";
 import type { SendHistoryEntry, SendMode } from "./types";
 
 export function sendHistoryKey(entry: SendHistoryEntry): string {
-  return JSON.stringify([entry.text, entry.mode, entry.appendCrlf]);
+  return JSON.stringify([
+    entry.text,
+    entry.mode,
+    entry.appendCrlf,
+    entry.singleEnding,
+  ]);
 }
 
 export function limitSendHistory(
@@ -41,6 +46,11 @@ export function parseSendHistory(raw: unknown): SendHistoryEntry[] {
             ? false
             : rec.appendCrlf
           : null,
+      ...(rec.mode === "ascii" &&
+      rec.appendCrlf === false &&
+      (rec.singleEnding === "LF" || rec.singleEnding === "CR")
+        ? { singleEnding: rec.singleEnding }
+        : {}),
       lastSentAt:
         Number.isFinite(rec.lastSentAt) &&
         rec.lastSentAt > 0 &&
@@ -51,6 +61,13 @@ export function parseSendHistory(raw: unknown): SendHistoryEntry[] {
         Number.isSafeInteger(rec.sendCount) && rec.sendCount >= 0
           ? rec.sendCount
           : 0,
+      ...(typeof rec.group === "string" && rec.group.trim()
+        ? { group: rec.group.trim().slice(0, 40) }
+        : {}),
+      ...(rec.confirmSend === true ? { confirmSend: true } : {}),
+      ...(Number.isSafeInteger(rec.quickOrder) && rec.quickOrder >= 0
+        ? { quickOrder: rec.quickOrder }
+        : {}),
       favorite: rec.favorite === true,
       name: typeof rec.name === "string" ? rec.name.trim().slice(0, 80) : "",
     };
@@ -68,11 +85,15 @@ export function recordSendHistory(
   mode: SendMode,
   appendCrlf: boolean,
   now: number,
+  singleEnding?: "CR" | "LF",
 ): SendHistoryEntry[] {
   const entry: SendHistoryEntry = {
     text,
     mode,
     appendCrlf: mode === "hex" ? false : appendCrlf,
+    ...(mode === "ascii" && !appendCrlf && singleEnding
+      ? { singleEnding }
+      : {}),
     lastSentAt: now,
     sendCount: 1,
     favorite: false,
@@ -84,6 +105,10 @@ export function recordSendHistory(
     entry.sendCount = previous.sendCount + 1;
     entry.favorite = previous.favorite;
     entry.name = previous.name;
+    if (previous.group) entry.group = previous.group;
+    if (previous.confirmSend) entry.confirmSend = true;
+    if (previous.quickOrder !== undefined)
+      entry.quickOrder = previous.quickOrder;
   }
   return limitSendHistory([
     entry,
