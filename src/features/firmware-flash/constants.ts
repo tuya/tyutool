@@ -1,4 +1,6 @@
-/** Supported chip identifiers (UI list sorted by ASCII string order). */
+import { CHIP_CATALOG } from "@/bindings/chipCatalog";
+
+/** Supported chip identifiers (UI list sorted by ASCII string order, kept in lockstep with Rust `CHIP_CATALOG`). */
 export const CHIP_IDS = [
   "bk7231n",
   "esp32",
@@ -31,10 +33,10 @@ export const SWD_FREQUENCIES = [
  *  side — apply to any chip id that crossed a persistence or user-input
  *  boundary before using it as a `ChipId`.
  *
- *  Deliberately surgical: only the known legacy spellings (`t5` / `T5`) are
- *  rewritten. Other inputs pass through unchanged so case-sensitive callers
- *  (e.g. `chipManifest("OTHER")` correctly throwing "Unknown chip") keep the
- *  same contract they had before the alias was introduced. */
+ *  Deliberately surgical: only the known legacy spellings (`t5` / `T5`) and
+ *  JieLi aliases are rewritten. Other inputs pass through unchanged so
+ *  case-sensitive callers (e.g. `chipManifest("OTHER")` correctly throwing
+ *  "Unknown chip") keep the same contract they had before. */
 const JIELI_WL82_ALIASES = new Set([
   "jieli",
   "jieli-wl82",
@@ -52,6 +54,10 @@ const JIELI_WL83_ALIASES = new Set([
   "792",
 ]);
 
+const PORT_FREE_CHIP_IDS = new Set(
+  CHIP_CATALOG.filter((c) => c.transport !== "uart").map((c) => c.id),
+);
+
 export function normalizeChipId(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed === "t5" || trimmed === "T5") return "t5ai";
@@ -63,8 +69,7 @@ export function normalizeChipId(raw: string): string {
 
 export function isPortFreeChipId(chipId?: string | null): boolean {
   if (!chipId) return false;
-  const id = normalizeChipId(chipId);
-  return id === "jieli-wl82" || id === "jieli-wl83" || id === "gd32h77x";
+  return PORT_FREE_CHIP_IDS.has(normalizeChipId(chipId));
 }
 
 /**

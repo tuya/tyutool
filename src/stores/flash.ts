@@ -329,6 +329,21 @@ export const useFlashStore = defineStore("flash", () => {
     );
   });
 
+  function selectChip(val: string): void {
+    const wasPortFree = isPortFreeChipId(selectedChipId.value);
+    const willBePortFree = isPortFreeChipId(val);
+    selectedChipId.value = val;
+    if (!wasPortFree && willBePortFree && activeTab.value !== "authorize") {
+      selectedSerialPort.value = "auto";
+    } else if (
+      wasPortFree &&
+      !willBePortFree &&
+      selectedSerialPort.value === "auto"
+    ) {
+      selectedSerialPort.value = serialPortOptions.value[0]?.value ?? "";
+    }
+  }
+
   function onReadFileNameInput(value: string): void {
     readFileName.value = value;
     readFileNameModified.value = true;
@@ -1479,6 +1494,7 @@ export const useFlashStore = defineStore("flash", () => {
     onFileChange,
     onPickReadDir,
     onReadFileNameInput,
+    selectChip,
     addSegment,
     removeSegment,
     refreshDevice,

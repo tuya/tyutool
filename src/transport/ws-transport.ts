@@ -5,6 +5,7 @@
  * Used automatically when isTauriRuntime() === false.
  */
 
+import type { ChipProbeResult } from "@/bindings/ChipProbeResult";
 import type {
   FlashJobPayload,
   QioPartition,
@@ -267,6 +268,44 @@ export class WsTransport {
     } catch {
       return false;
     }
+  }
+
+  async probeChip(port: string | null): Promise<ChipProbeResult> {
+    const ws = await this.connect();
+    return new Promise((resolve, reject) => {
+      const finish = (fn: () => void) => {
+        clearTimeout(timeout);
+        ws.removeEventListener("message", handler);
+        fn();
+      };
+
+      const timeout = setTimeout(() => {
+        ws.removeEventListener("message", handler);
+        reject(new Error("probeChip timeout"));
+      }, 12000);
+
+      const handler = (ev: MessageEvent) => {
+        let msg: {
+          type: string;
+          result?: ChipProbeResult;
+          message?: string;
+        };
+        try {
+          msg = JSON.parse(ev.data as string) as typeof msg;
+        } catch {
+          return;
+        }
+        if (msg.type === "error") {
+          finish(() => reject(new Error(msg.message ?? "server error")));
+          return;
+        }
+        if (msg.type === "probe_chip_result" && msg.result) {
+          finish(() => resolve(msg.result!));
+        }
+      };
+      ws.addEventListener("message", handler);
+      ws.send(JSON.stringify({ type: "probe_chip", port }));
+    });
   }
 
   async deviceReset(port: string, chipId: string): Promise<void> {

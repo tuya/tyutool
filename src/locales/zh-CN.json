@@ -388,6 +388,8 @@
       "alignment": "第 {n} 段起始地址须按 4 KiB 对齐。",
       "reserved": "第 {n} 段可能覆盖 {start} 起的设备数据，包括授权或校准信息。",
       "mismatch": "第 {n} 段镜像头标识为 {target}，当前选择的是 {chip}。",
+      "switchChip": "切换为 {chip}",
+      "filenameHint": "固件文件名疑似适用于 {chip}。",
       "confirm": "烧录前请确认风险",
       "proceed": "确认继续烧录",
       "gap": "本次未写入",
@@ -1246,6 +1248,33 @@
   },
   "devices": {
     "mismatch": "项目记忆的设备未连接或身份不唯一，请检查设备或重新选择串口。"
+  },
+  "chipPicker": {
+    "searchPlaceholder": "搜芯片、模组丝印（T3-U / CB3S）或厂商…",
+    "searchAria": "搜索芯片平台",
+    "clearSearch": "清空搜索",
+    "detect": "探测",
+    "detecting": "探测中…",
+    "detectTooltip": "通过当前串口或 USB 主动探测已连接芯片（可能触发设备复位）",
+    "probeError": "探测失败：{error}",
+    "probeConfirmed": "已确认连接芯片：{chip}。",
+    "probePortBusy": "当前串口已被占用，请先关闭占用会话后再探测。",
+    "probePortBusyDetail": "当前串口已被占用（{holder}），请先关闭后再探测。",
+    "probeNarrowed": "已缩小候选范围，请点击选择：",
+    "probeNotFound": "未自动识别到芯片（如无自动复位电路，请按住 BOOT 并短按 RESET 后重试，或直接在下方搜索）。",
+    "firmwareDetected": "固件镜像头匹配 {chip}。",
+    "filenameHint": "固件文件名疑似 {chip}。",
+    "usbNarrowed": "检测到乐鑫原生 USB：",
+    "switchAction": "切换",
+    "recent": "最近",
+    "noMatches": "未找到匹配“{query}”的芯片。",
+    "browseAll": "清空搜索，浏览全部平台",
+    "groups": {
+      "tuya": "涂鸦 T 系列",
+      "espressif": "乐鑫 ESP32",
+      "jieli": "杰理（USB 免串口）",
+      "other": "其他平台"
+    }
   },
   "toolbox": {
     "section": "工具",

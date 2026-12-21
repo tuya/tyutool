@@ -1666,6 +1666,49 @@ pub fn run_scsi_probe() -> Result<String, FlashError> {
     Ok(out)
 }
 
+/// Fast non-destructive check for a connected JieLi USB Mass Storage (SCSI BOT)
+/// device. Returns `(canonical_ui_chip_id, detail)` in under ~250 ms without
+/// blocking for user plug-in or triggering a soft jump.
+pub(crate) fn probe_jieli_chip_fast() -> Option<(String, String)> {
+    let cancel = AtomicBool::new(false);
+    let mut transport =
+        JlScsiTransport::open_probe_only(Duration::from_millis(250), &cancel).ok()?;
+
+    let mut label = transport.product.clone();
+    if (label.is_empty() || label.contains("Device")) && !transport.is_uboot {
+        let cdb_chip = build_jieli_cdb(SC_PROBE_CHIP, 0, 16, 0);
+        let mut chip_buf = [0u8; 16];
+        if transport
+            .send_cmd(
+                &cdb_chip,
+                None,
+                Some(&mut chip_buf),
+                Duration::from_millis(250),
+            )
+            .is_ok()
+        {
+            let probed = String::from_utf8_lossy(&chip_buf)
+                .trim_matches('\0')
+                .trim()
+                .to_string();
+            if !probed.is_empty() {
+                label = probed;
+            }
+        }
+    }
+
+    let chip_id = match JieliChip::from_hint("", &label) {
+        JieliChip::Wl83 => "jieli-wl83",
+        JieliChip::Wl82 => "jieli-wl82",
+    };
+    let detail = if label.is_empty() {
+        transport.node_path
+    } else {
+        label
+    };
+    Some((chip_id.to_string(), detail))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

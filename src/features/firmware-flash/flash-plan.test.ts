@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { planFlash } from "./flash-plan";
+import { detectChipFromFilename, planFlash } from "./flash-plan";
 import type { FlashSegment } from "./types";
 
 function segment(start: number, size: number): FlashSegment {
@@ -61,6 +61,33 @@ describe("flash preflight", () => {
     const row = segment(0, 4096);
     row.inspection!.espId = 9;
     expect(planFlash("esp32s3", [row]).warnings).toEqual([]);
-    expect(planFlash("esp32c3", [row]).warnings[0]).toContain("ESP32S3");
+    const mismatchPlan = planFlash("esp32c3", [row]);
+    expect(mismatchPlan.warnings[0]).toContain("ESP32S3");
+    expect(mismatchPlan.detectedChip).toEqual({
+      chipId: "esp32s3",
+      confidence: "high",
+      segmentIndex: 0,
+    });
+  });
+
+  it("surfaces medium-confidence filename hints without creating flash warnings", () => {
+    expect(detectChipFromFilename("/build/app_T5AI_QIO_1.0.bin")).toBe("t5ai");
+    expect(
+      detectChipFromFilename(
+        ["C:", "out", "demo_esp32-c6_app.bin"].join(String.fromCharCode(92)),
+      ),
+    ).toBe("esp32c6");
+    expect(detectChipFromFilename("t3_and_t5ai_mixed.bin")).toBeNull();
+    expect(detectChipFromFilename("firmware.bin")).toBeNull();
+
+    const row = segment(0, 4096);
+    row.firmwarePath = "/build/demo_T3_QIO.bin";
+    const plan = planFlash("t5ai", [row]);
+    expect(plan.warnings).toEqual([]);
+    expect(plan.detectedChip).toEqual({
+      chipId: "t3",
+      confidence: "medium",
+      segmentIndex: 0,
+    });
   });
 });
