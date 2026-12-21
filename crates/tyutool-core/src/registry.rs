@@ -181,7 +181,13 @@ where
         ),
     }
 
-    let result = if matches!(job.mode, FlashMode::Authorize) {
+    let result = if job.swd.is_some()
+        && (job.normalized_chip_id() != "GD32H77X" || job.mode != FlashMode::Flash)
+    {
+        Err(FlashError::Plugin(
+            "SWD options require GD32H77X package flashing".into(),
+        ))
+    } else if matches!(job.mode, FlashMode::Authorize) {
         log::info!("run_job: Authorize mode on port={}", job.port);
         crate::authorize::run_authorize(job, cancel, &progress)
     } else {
@@ -339,6 +345,26 @@ mod tests {
     }
 
     #[test]
+    fn swd_options_never_fall_through_to_uart_or_authorization() {
+        for (mode, chip) in [
+            (FlashMode::Flash, "ESP32"),
+            (FlashMode::Authorize, "GD32H77X"),
+        ] {
+            let mut job = FlashJob::new(mode, chip, "nonexistent", 115200);
+            job.swd = Some(crate::SwdOptions {
+                python: String::new(),
+                pack: String::new(),
+                frequency_hz: 1_000_000,
+            });
+            let result = run_job(&job, &std::sync::atomic::AtomicBool::new(false), |_| {});
+            assert!(result
+                .expect_err("SWD operation guard")
+                .to_string()
+                .contains("SWD options require"));
+        }
+    }
+
+    #[test]
     fn unknown_chip_returns_error() {
         let _r = FlashPluginRegistry::new();
         let job = FlashJob {
@@ -358,6 +384,7 @@ mod tests {
             authorize_uuid: None,
             authorize_key: None,
             authorize_storage: None,
+            swd: None,
             confirm_overwrite: None,
         };
         let cancel = AtomicBool::new(false);
@@ -389,6 +416,7 @@ mod tests {
             authorize_uuid: None,
             authorize_key: None,
             authorize_storage: None,
+            swd: None,
             confirm_overwrite: None,
         };
         let cancel = AtomicBool::new(false);

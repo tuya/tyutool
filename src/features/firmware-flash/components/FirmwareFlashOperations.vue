@@ -5,6 +5,7 @@ import { useFirmwareFlashContext } from "../context";
 import { chipManifest } from "../chip-manifests";
 import type { ErasePresetKind } from "../types";
 import { toRef } from "vue";
+import FlashQioPackage from "./FlashQioPackage.vue";
 import FlashSegmentTable from "./FlashSegmentTable.vue";
 import { useCopyFeedback } from "@/composables/useCopyFeedback";
 import TySecretInput from "@/components/TySecretInput.vue";
@@ -13,6 +14,7 @@ import { authorizeCredentialErrors } from "../validate-operation";
 
 const { t, locale } = useI18n();
 const ctx = useFirmwareFlashContext();
+const qioReady = ref(false);
 
 /** TuyaOpen “device authorization” doc — locale-specific path when available. */
 const tuyaopenAuthDocUrl = computed(() =>
@@ -180,7 +182,11 @@ const credentialErrors = computed(() =>
             class="space-y-3"
             role="tabpanel"
           >
-            <FlashSegmentTable />
+            <FlashQioPackage
+              v-if="ctx.selectedChipId === 'gd32h77x'"
+              @ready="qioReady = $event"
+            />
+            <FlashSegmentTable v-else />
             <p
               v-if="ctx.selectedChipId === 'gd32h77x'"
               class="text-xs text-[var(--ty-text-muted)]"
@@ -196,7 +202,11 @@ const credentialErrors = computed(() =>
               "
               type="file"
               class="sr-only"
-              accept=".bin,.hex,.elf,.img"
+              :accept="
+                ctx.selectedChipId === 'gd32h77x'
+                  ? '.bin'
+                  : '.bin,.hex,.elf,.img'
+              "
               aria-hidden="true"
               tabindex="-1"
               @change="onFileChange"
@@ -583,7 +593,9 @@ const credentialErrors = computed(() =>
           v-if="ctx.activeTab === 'flash'"
           type="button"
           class="ty-btn-primary-solid w-full"
-          :disabled="!ctx.canFlash"
+          :disabled="
+            !ctx.canFlash || (ctx.selectedChipId === 'gd32h77x' && !qioReady)
+          "
           @click="startOperation('flash')"
         >
           <span

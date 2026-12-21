@@ -2154,6 +2154,7 @@ fn authorize_job(spec: &AuthJobSpec) -> tyutool_core::FlashJob {
         // ran before this job started, so a device carrying other credentials
         // is overwritten rather than skipped (PRD 覆盖不可撤销) — the same
         // decision `ConflictPolicy::Overwrite` encoded on the batch path.
+        swd: None,
         confirm_overwrite: None,
         ..tyutool_core::FlashJob::new(
             tyutool_core::FlashMode::Authorize,

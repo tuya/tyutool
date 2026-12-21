@@ -67,9 +67,13 @@ pub use error::FlashError;
 pub use flash_event::{
     FlashEvent, FlashMilestone, FlashPhase, FlashResult, JobDetails, JobSummary,
 };
-pub use job::{FlashJob, FlashMode};
+pub use job::{FlashJob, FlashMode, SwdOptions};
 pub use job_control::{CancelSlot, ConfirmSlot};
 pub use plugin::FlashPlugin;
+#[cfg(feature = "gd32h77x")]
+pub use plugins::gd32h77x::package::{preview_qio, preview_qio_bytes, QioPartition};
+#[cfg(feature = "gd32h77x")]
+pub use plugins::gd32h77x::swd::{list_swd_probes, SwdProbe};
 #[cfg(feature = "mock-chip")]
 pub use plugins::mock::MockPlugin;
 pub use registry::{

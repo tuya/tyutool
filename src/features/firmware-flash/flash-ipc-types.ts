@@ -15,6 +15,13 @@ export type { AuthStorage } from "@/bindings/AuthStorage";
 // Types aligned with tyutool_core::FlashEvent (snake_case JSON tag "kind")
 
 export type FlashPhase =
+  | {
+      transfer: {
+        operation: "erase" | "write" | "verify";
+        address: number;
+        bytes: number;
+      };
+    }
   | "handshake"
   | "read_flash_id"
   | "unprotect"
@@ -83,3 +90,11 @@ export type FlashProgressPayload =
   | { kind: "milestone"; milestone: FlashMilestone }
   | { kind: "warning"; message: string }
   | { kind: "done"; result: FlashResultPayload };
+
+// Mirrors tyutool_core::QioPartition.
+export interface QioPartition {
+  name: string;
+  address: number;
+  bytes: number;
+  erase_only: boolean;
+}

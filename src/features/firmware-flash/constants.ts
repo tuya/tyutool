@@ -21,6 +21,11 @@ export const CHIP_IDS = [
 
 export type ChipId = (typeof CHIP_IDS)[number];
 
+/** SWD clock presets in Hz, shared by the selector and workspace restore. */
+export const SWD_FREQUENCIES = [
+  100_000, 1_000_000, 5_000_000, 10_000_000, 20_000_000,
+];
+
 /** Map legacy chip ids (kept in saved workspaces, scripts, deep links) to their
  *  current canonical id. Mirrors `tyutool_core::normalize_chip_id` on the Rust
  *  side — apply to any chip id that crossed a persistence or user-input

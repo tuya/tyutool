@@ -8,6 +8,7 @@ import {
   BAUD_RATE_OPTIONS,
   CHIP_IDS,
   DEFAULT_CHIP_ID,
+  SWD_FREQUENCIES,
   normalizeChipId,
 } from "@/features/firmware-flash/constants";
 import { chipManifest } from "@/features/firmware-flash/chip-manifests";
@@ -22,6 +23,13 @@ export const WORKSPACE_JSON_KEY = "tyutool-flash-workspace-json";
 export const WORKSPACE_VERSION = 1 as const;
 
 export interface FlashWorkspaceSerialized {
+  swdSettings?: {
+    backend: string;
+    python: string;
+    pack: string;
+    frequency: number;
+    probeId: string;
+  };
   v: typeof WORKSPACE_VERSION;
   activeTab: OpKind;
   selectedSerialPort: string;
@@ -167,6 +175,21 @@ export function parseFlashWorkspaceJson(
           : "",
       selectedBaudRate: baud,
       selectedChipId: chipId,
+      swdSettings: (() => {
+        const settings = rec.swdSettings as Record<string, unknown> | undefined;
+        return {
+          backend: settings?.backend === "swd" ? "swd" : "dfu",
+          python: typeof settings?.python === "string" ? settings.python : "",
+          pack: typeof settings?.pack === "string" ? settings.pack : "",
+          frequency:
+            typeof settings?.frequency === "number" &&
+            SWD_FREQUENCIES.includes(settings.frequency)
+              ? settings.frequency
+              : 1_000_000,
+          probeId:
+            typeof settings?.probeId === "string" ? settings.probeId : "auto",
+        };
+      })(),
       flashSegments,
       activeSegmentIndex,
       eraseAdvancedOpen: rec.eraseAdvancedOpen === true,

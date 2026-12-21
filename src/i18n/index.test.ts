@@ -12,6 +12,19 @@ const flatten = (obj: Record<string, unknown>, prefix = ""): string[] =>
   );
 
 describe("i18n instance", () => {
+  it("preserves Chinese characters in GD32H77X instructions", () => {
+    for (const message of [
+      zhCN.flash.gd32h77xSinglePackage,
+      zhCN.flash.gd32h77xPackageOnly,
+      zhCN.flash.gd32h77xPackageHint,
+      zhCN.flash.gd32h77xReset,
+      zhCN.flash.dfuAuto,
+      zhCN.flash.dfuSection,
+      zhCN.flash.dfuDevice,
+    ]) {
+      expect(message).toMatch(/\p{Script=Han}/u);
+    }
+  });
   it("has fallbackLocale set to en", () => {
     expect(i18n.global.fallbackLocale.value).toBe("en");
   });

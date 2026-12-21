@@ -506,6 +506,7 @@ mod tests {
             authorize_uuid: None,
             authorize_key: None,
             authorize_storage: None,
+            swd: None,
             confirm_overwrite: None,
         }
     }

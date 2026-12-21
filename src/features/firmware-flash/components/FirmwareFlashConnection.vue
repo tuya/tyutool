@@ -5,14 +5,28 @@ import { useFirmwareFlashContext } from "../context";
 import TySelect, { type TySelectOption } from "@/components/TySelect.vue";
 import TyConnectionBar from "@/components/TyConnectionBar.vue";
 import TyBaudRateInput from "@/components/TyBaudRateInput.vue";
+import SwdConnectionFields from "./SwdConnectionFields.vue";
 
 const { t } = useI18n();
 const ctx = useFirmwareFlashContext();
 
 /** True when the authorize tab is active — baud rate then controls auth baud. */
 const isAuthTab = computed(() => ctx.activeTab === "authorize");
-const isDfu = computed(
+const isGd32 = computed(
   () => ctx.selectedChipId === "gd32h77x" && !isAuthTab.value,
+);
+const isDfu = computed(() => isGd32.value && ctx.flashBackend === "dfu");
+const isSwd = computed(() => isGd32.value && ctx.flashBackend === "swd");
+const backendOptions = computed(() => [
+  { value: "dfu", label: t("flash.backendDfu") },
+  { value: "swd", label: t("flash.backendSwd") },
+]);
+watch(
+  isSwd,
+  (enabled) => {
+    if (enabled) void ctx.refreshSwdProbes();
+  },
+  { immediate: true },
 );
 watch(
   isDfu,
@@ -107,7 +121,13 @@ const chipValue = computed({
     </template>
     <template #status>
       <p class="conn-section-label">
-        {{ isDfu ? t("flash.dfuSection") : t("flash.serialSection") }}
+        {{
+          isSwd
+            ? t("flash.backendSwd")
+            : isDfu
+              ? t("flash.dfuSection")
+              : t("flash.serialSection")
+        }}
       </p>
       <div class="mt-0.5 flex items-center gap-2">
         <span
@@ -121,8 +141,22 @@ const chipValue = computed({
       </div>
     </template>
     <template #fields>
+      <div v-if="isGd32" class="flex min-w-0 items-center gap-1.5">
+        <label
+          for="flash-backend"
+          class="conn-field-label shrink-0 text-xs font-semibold"
+          >{{ t("flash.backend") }}</label
+        >
+        <TySelect
+          id="flash-backend"
+          v-model="ctx.flashBackend"
+          :options="backendOptions"
+          :disabled="ctx.busy"
+          class="w-40"
+        />
+      </div>
       <!-- 串口 -->
-      <div class="flex min-w-0 items-center gap-1.5">
+      <div v-if="!isSwd" class="flex min-w-0 items-center gap-1.5">
         <label
           for="serial-port"
           class="conn-field-label shrink-0 text-xs font-semibold"
@@ -144,7 +178,7 @@ const chipValue = computed({
       </div>
 
       <!-- 波特率（授权 Tab 时显示授权波特率，其余 Tab 显示烧录波特率） -->
-      <div v-if="!isDfu" class="flex min-w-0 items-center gap-1.5">
+      <div v-if="!isGd32" class="flex min-w-0 items-center gap-1.5">
         <label
           for="baud-rate"
           class="conn-field-label shrink-0 text-xs font-semibold"
@@ -185,8 +219,9 @@ const chipValue = computed({
           class="min-w-0 w-[9rem] max-w-[13rem]"
         />
       </div>
+      <SwdConnectionFields v-if="isSwd" />
       <div
-        v-if="ctx.portsRefreshing || ctx.portsRefreshError"
+        v-if="!isSwd && (ctx.portsRefreshing || ctx.portsRefreshError)"
         id="flash-port-feedback"
         class="w-full flex flex-wrap items-center gap-2 text-xs text-[var(--ty-text-muted)]"
         :class="{

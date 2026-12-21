@@ -102,6 +102,7 @@ export function useFlashProgress(deps: FlashProgressDeps) {
   const authOpIsRead = ref(false);
 
   let indeterminateTimer: ReturnType<typeof setTimeout> | null = null;
+  let transferLog: string | null = null;
 
   function scheduleIndeterminateCheck(): void {
     cancelIndeterminateCheck();
@@ -132,23 +133,48 @@ export function useFlashProgress(deps: FlashProgressDeps) {
         cancelIndeterminateCheck();
         phaseProgress.value = Math.min(100, Math.max(0, p.value));
       }
+      if (p.value === 100 && transferLog) {
+        deps.appendLog(t("flash.transferComplete", { transfer: transferLog }));
+        transferLog = null;
+      }
       return;
     }
 
     if (p.kind === "phase") {
+      transferLog = null;
       const key = phaseKey(p.phase);
+      if (typeof p.phase === "object" && "transfer" in p.phase) {
+        const { operation, address, bytes } = p.phase.transfer;
+        const labels = {
+          erase: t("flash.transferErase"),
+          write: t("flash.transferWrite"),
+          verify: t("flash.transferVerify"),
+        };
+        transferLog = `${labels[operation]} 0x${address.toString(16).padStart(8, "0").toUpperCase()} (${bytes.toLocaleString()} B)`;
+        deps.appendLog(t("flash.transferStarted", { transfer: transferLog }));
+      } else if (typeof p.phase === "object" && "write_segment" in p.phase) {
+        deps.appendLog(t("flash.writeSegmentStarted", p.phase.write_segment));
+      } else if (p.phase === "reboot") {
+        deps.appendLog(t("flash.rebootStarted"));
+      }
       if (key in PHASE_STYLES) {
         currentBackendPhase.value = key;
         phaseProgress.value = 0;
         phaseIndeterminate.value = false;
         scheduleIndeterminateCheck();
       }
-      // Unregistered phases (write_segment, handshake, etc.): ignore, keep current bar state
+      // Other unregistered phases retain the current bar state.
       return;
     }
 
     if (p.kind === "milestone") {
       const m = p.milestone;
+      if (typeof m === "object" && "connected" in m) {
+        deps.appendLog(
+          `${t("flash.log.milestone.connected")}${m.connected.chip_info ? `: ${m.connected.chip_info}` : ""}`,
+        );
+        return;
+      }
       if (typeof m === "object" && "auth_read_complete" in m) {
         const { uuid, authkey } = m.auth_read_complete;
         const copyText = `UUID:${uuid}\nAuthKey:${authkey}`;
@@ -249,6 +275,7 @@ export function useFlashProgress(deps: FlashProgressDeps) {
     }
 
     if (p.kind === "done") {
+      transferLog = null;
       cancelIndeterminateCheck();
       phaseIndeterminate.value = false;
       currentBackendPhase.value = null;

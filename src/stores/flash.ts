@@ -15,6 +15,7 @@ import {
 import { useFlashLog } from "@/features/firmware-flash/useFlashLog";
 import { useFlashProgress } from "@/features/firmware-flash/useFlashProgress";
 import { useFlashConnection } from "@/features/firmware-flash/useFlashConnection";
+import { useSwdConnection } from "@/features/firmware-flash/useSwdConnection";
 import { validateOperation } from "@/features/firmware-flash/validate-operation";
 import { triggerBrowserDownload } from "@/features/firmware-flash/browser-download";
 import { usePortManagerStore } from "@/stores/port-manager";
@@ -83,6 +84,17 @@ export const useFlashStore = defineStore("flash", () => {
     chipManifest(DEFAULT_CHIP_ID).defaultAuthBaudRate,
   );
   const selectedChipId = ref<string>(DEFAULT_CHIP_ID);
+  const {
+    flashBackend,
+    swdPython,
+    swdPack,
+    swdFrequency,
+    swdProbeId,
+    swdProbes,
+    swdRefreshing,
+    swdError,
+    refreshSwdProbes,
+  } = useSwdConnection();
   /** Last flash-capable chip — restored when leaving authorize tab with "other" selected. */
   const lastFlashChipId = ref<string>(DEFAULT_CHIP_ID);
 
@@ -95,6 +107,13 @@ export const useFlashStore = defineStore("flash", () => {
       endAddr: "0x00000000",
     },
   ]);
+  // Keep additional segments available when switching back to another chip.
+  const operationSegments = computed(() =>
+    selectedChipId.value === "gd32h77x"
+      ? flashSegments.value.slice(0, 1)
+      : flashSegments.value,
+  );
+  const fileSelection = ref(0);
   const activeSegmentIndex = ref(0);
 
   const fileInputRef = ref<HTMLInputElement | null>(null);
@@ -343,11 +362,15 @@ export const useFlashStore = defineStore("flash", () => {
           filters: [
             {
               name: "Firmware",
-              extensions: ["bin", "hex", "elf", "img"],
+              extensions:
+                selectedChipId.value === "gd32h77x"
+                  ? ["bin"]
+                  : ["bin", "hex", "elf", "img"],
             },
           ],
         });
         if (selected !== null) {
+          fileSelection.value++;
           flashSegments.value[index].firmwarePath = selected;
           flashSegments.value[index].firmwareSize = undefined;
           try {
@@ -368,7 +391,7 @@ export const useFlashStore = defineStore("flash", () => {
     if (getRuntime() === "vscode") {
       const result = await platform.pickFile(
         crypto.randomUUID(),
-        ".bin,.hex,.elf,.img",
+        selectedChipId.value === "gd32h77x" ? ".bin" : ".bin,.hex,.elf,.img",
       );
       if (result) {
         flashSegments.value[index].firmwarePath = result.path;
@@ -546,7 +569,22 @@ export const useFlashStore = defineStore("flash", () => {
     return {
       mode: kind,
       chipId,
-      port,
+      port:
+        kind === "flash" &&
+        selectedChipId.value === "gd32h77x" &&
+        flashBackend.value === "swd"
+          ? swdProbeId.value
+          : port,
+      swd:
+        kind === "flash" &&
+        selectedChipId.value === "gd32h77x" &&
+        flashBackend.value === "swd"
+          ? {
+              python: swdPython.value,
+              pack: swdPack.value,
+              frequencyHz: swdFrequency.value,
+            }
+          : null,
       baudRate:
         kind === "authorize"
           ? selectedAuthBaudRate.value
@@ -569,7 +607,7 @@ export const useFlashStore = defineStore("flash", () => {
           : null,
       segments:
         kind === "flash"
-          ? flashSegments.value.map((s) => ({
+          ? operationSegments.value.map((s) => ({
               firmwarePath: s.firmwarePath,
               startAddr: formatAddrHex(s.startAddr),
               endAddr: formatAddrHex(s.endAddr),
@@ -598,7 +636,7 @@ export const useFlashStore = defineStore("flash", () => {
     // For flash mode, send all File objects; server decodes and uses temp paths
     const filesToUpload =
       kind === "flash"
-        ? flashSegments.value.map((s) => s.firmwareFile)
+        ? operationSegments.value.map((s) => s.firmwareFile)
         : [firmwareFile.value];
 
     // For read mode in web, the server saves to a temp path and returns file_content
@@ -842,17 +880,29 @@ export const useFlashStore = defineStore("flash", () => {
     appendLog(t("flash.log.operation", { op: opTitle(kind) }));
 
     if (kind === "flash") {
-      flashSegments.value.forEach((seg, i) => {
-        appendLog(t("flash.log.segmentLog", { n: i + 1 }));
+      operationSegments.value.forEach((seg, i) => {
+        if (selectedChipId.value !== "gd32h77x")
+          appendLog(t("flash.log.segmentLog", { n: i + 1 }));
         appendLog(t("flash.log.firmware", { path: seg.firmwarePath }));
-        appendLog(
-          t("flash.log.flashRangeLog", {
-            start: formatAddrHex(seg.startAddr),
-            end: formatAddrHex(seg.endAddr),
-          }),
-        );
+        if (selectedChipId.value !== "gd32h77x")
+          appendLog(
+            t("flash.log.flashRangeLog", {
+              start: formatAddrHex(seg.startAddr),
+              end: formatAddrHex(seg.endAddr),
+            }),
+          );
       });
-      appendLog(t("flash.log.baud", { n: String(selectedBaudRate.value) }));
+      if (selectedChipId.value === "gd32h77x") {
+        appendLog(t("flash.log.packageLayout"));
+        appendLog(
+          flashBackend.value === "swd"
+            ? t("flash.log.swdFrequency", {
+                hz: swdFrequency.value.toLocaleString(),
+              })
+            : t("flash.backendDfu"),
+        );
+      } else
+        appendLog(t("flash.log.baud", { n: String(selectedBaudRate.value) }));
     } else if (kind === "erase") {
       appendLog(
         t("flash.log.eraseRangeLog", {
@@ -960,6 +1010,13 @@ export const useFlashStore = defineStore("flash", () => {
   function buildWorkspaceSnapshot(): FlashWorkspaceSerialized {
     return {
       v: WORKSPACE_VERSION,
+      swdSettings: {
+        backend: flashBackend.value,
+        python: swdPython.value,
+        pack: swdPack.value,
+        frequency: swdFrequency.value,
+        probeId: swdProbeId.value,
+      },
       activeTab: activeTab.value,
       selectedSerialPort: selectedSerialPort.value,
       selectedBaudRate: selectedBaudRate.value,
@@ -998,6 +1055,13 @@ export const useFlashStore = defineStore("flash", () => {
     workspaceRestoreMuted.value = true;
     try {
       selectedChipId.value = data.selectedChipId;
+      if (data.swdSettings) {
+        flashBackend.value = data.swdSettings.backend;
+        swdPython.value = data.swdSettings.python;
+        swdPack.value = data.swdSettings.pack;
+        swdFrequency.value = data.swdSettings.frequency;
+        swdProbeId.value = data.swdSettings.probeId;
+      }
       if (data.selectedChipId !== AUTH_ONLY_CHIP_ID) {
         lastFlashChipId.value = data.selectedChipId;
       }
@@ -1060,6 +1124,13 @@ export const useFlashStore = defineStore("flash", () => {
         selectedSerialPort: selectedSerialPort.value,
         selectedBaudRate: selectedBaudRate.value,
         selectedChipId: selectedChipId.value,
+        swdSettings: [
+          flashBackend.value,
+          swdPython.value,
+          swdPack.value,
+          swdFrequency.value,
+          swdProbeId.value,
+        ],
         flashSegments: flashSegments.value.map((s) => ({
           id: s.id,
           firmwarePath: s.firmwarePath,
@@ -1086,7 +1157,7 @@ export const useFlashStore = defineStore("flash", () => {
   }
 
   const operationInput = computed(() => ({
-    flashSegments: flashSegments.value,
+    flashSegments: operationSegments.value,
     readDir: readDir.value,
     readFileName: readFileName.value,
     authorizeUuid: authorizeUuid.value,
@@ -1163,6 +1234,15 @@ export const useFlashStore = defineStore("flash", () => {
   ]);
 
   return {
+    flashBackend,
+    swdPython,
+    swdPack,
+    swdFrequency,
+    swdProbeId,
+    swdProbes,
+    swdRefreshing,
+    swdError,
+    refreshSwdProbes,
     operationDisabledReasons,
     CHIP_IDS,
     AUTH_CHIP_IDS,
@@ -1207,6 +1287,7 @@ export const useFlashStore = defineStore("flash", () => {
     lockAutoScroll,
     selectedChipLabel,
     flashSegments,
+    fileSelection,
     activeSegmentIndex,
     appendLog,
     clearLogs,

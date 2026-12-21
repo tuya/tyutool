@@ -25,6 +25,18 @@ pub struct FlashSegment {
     pub end_addr: String,
 }
 
+/// Host tools and link speed for GD32H77X SWD package flashing.
+/// FlashJob::swd is absent for UART/USB jobs; the SWD probe ID is carried in `port`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(export, export_to = "../../../src/bindings/"))]
+#[serde(rename_all = "camelCase")]
+pub struct SwdOptions {
+    pub python: String,
+    pub pack: String,
+    pub frequency_hz: u32,
+}
+
 /// One flash/erase/read/authorize job; shared by CLI and Tauri `invoke`.
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
@@ -47,6 +59,7 @@ pub struct FlashJob {
     pub chip_id: String,
     pub port: String,
     pub baud_rate: u32,
+    pub swd: Option<SwdOptions>,
     pub segments: Option<Vec<FlashSegment>>,
     pub flash_start_hex: Option<String>,
     pub flash_end_hex: Option<String>,
@@ -93,6 +106,7 @@ impl FlashJob {
             chip_id: chip_id.into(),
             port: port.into(),
             baud_rate,
+            swd: None,
             segments: None,
             flash_start_hex: None,
             flash_end_hex: None,
@@ -150,6 +164,17 @@ impl FlashJob {
                 parts.push(self.flash_end_hex.clone()?);
                 parts.push("-f".to_string());
                 parts.push(quote_arg(self.firmware_path.as_deref()?));
+                if let Some(swd) = &self.swd {
+                    parts.extend([
+                        "--swd".into(),
+                        "--swd-python".into(),
+                        quote_arg(&swd.python),
+                        "--swd-pack".into(),
+                        quote_arg(&swd.pack),
+                        "--swd-frequency".into(),
+                        swd.frequency_hz.to_string(),
+                    ]);
+                }
             }
             FlashMode::Read => {
                 parts.push("read".to_string());
@@ -253,6 +278,7 @@ impl std::fmt::Debug for FlashJob {
             .field("chip_id", &self.chip_id)
             .field("port", &self.port)
             .field("baud_rate", &self.baud_rate)
+            .field("swd", &self.swd)
             .field("segments", &self.segments)
             .field("flash_start_hex", &self.flash_start_hex)
             .field("flash_end_hex", &self.flash_end_hex)
@@ -280,6 +306,7 @@ impl Clone for FlashJob {
             chip_id: self.chip_id.clone(),
             port: self.port.clone(),
             baud_rate: self.baud_rate,
+            swd: self.swd.clone(),
             segments: self.segments.clone(),
             flash_start_hex: self.flash_start_hex.clone(),
             flash_end_hex: self.flash_end_hex.clone(),
@@ -308,6 +335,7 @@ impl PartialEq for FlashJob {
             && self.chip_id == other.chip_id
             && self.port == other.port
             && self.baud_rate == other.baud_rate
+            && self.swd == other.swd
             && self.segments == other.segments
             && self.flash_start_hex == other.flash_start_hex
             && self.flash_end_hex == other.flash_end_hex
@@ -335,6 +363,7 @@ mod tests {
         assert_eq!(job.port, "/dev/ttyUSB0");
         assert_eq!(job.baud_rate, 921_600);
         assert!(job.segments.is_none());
+        assert!(job.swd.is_none());
         assert!(job.flash_start_hex.is_none());
         assert!(job.flash_end_hex.is_none());
         assert!(job.erase_start_hex.is_none());

@@ -41,7 +41,16 @@ use tyutool_core::{
 #[serde(tag = "type", rename_all = "snake_case")]
 #[allow(clippy::large_enum_variant)]
 pub enum ClientMessage {
+    PreviewQio {
+        content: String,
+        swd: bool,
+        request_id: String,
+    },
     ListPorts,
+    ListSwdProbes {
+        python: String,
+        request_id: String,
+    },
     DeviceReset {
         port: String,
         chip_id: String,
@@ -109,6 +118,14 @@ pub enum ClientMessage {
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage {
+    QioPreview {
+        partitions: Vec<tyutool_core::QioPartition>,
+        request_id: String,
+    },
+    SwdProbes {
+        probes: Vec<tyutool_core::SwdProbe>,
+        request_id: String,
+    },
     SerialPortsChanged,
     Ports {
         ports: Vec<SerialPortEntry>,
@@ -454,6 +471,49 @@ async fn handle_connection(
         };
 
         match client_msg {
+            ClientMessage::PreviewQio {
+                content,
+                swd,
+                request_id,
+            } => {
+                let result = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+                    let data = base64::engine::general_purpose::STANDARD.decode(content)?;
+                    Ok(tyutool_core::preview_qio_bytes(&data, swd)?)
+                })
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|result| result);
+                let _ = sink_tx.send(match result {
+                    Ok(partitions) => ServerMessage::QioPreview {
+                        partitions,
+                        request_id,
+                    },
+                    Err(e) => ServerMessage::Error {
+                        message: e.to_string(),
+                        request_id: Some(request_id),
+                    },
+                });
+            }
+            ClientMessage::ListSwdProbes { python, request_id } => {
+                let sender = sink_tx.clone();
+                tokio::spawn(async move {
+                    let result =
+                        tokio::task::spawn_blocking(move || tyutool_core::list_swd_probes(&python))
+                            .await;
+                    let message = match result {
+                        Ok(Ok(probes)) => ServerMessage::SwdProbes { probes, request_id },
+                        Ok(Err(e)) => ServerMessage::Error {
+                            message: e.to_string(),
+                            request_id: Some(request_id),
+                        },
+                        Err(e) => ServerMessage::Error {
+                            message: e.to_string(),
+                            request_id: Some(request_id),
+                        },
+                    };
+                    let _ = sender.send(message);
+                });
+            }
             ClientMessage::ListPorts => {
                 let ports = list_serial_ports().unwrap_or_default();
                 let _ = sink_tx.send(ServerMessage::Ports { ports });

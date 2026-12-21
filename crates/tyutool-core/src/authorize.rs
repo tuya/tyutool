@@ -3342,6 +3342,7 @@ mod tests {
             authorize_uuid: Some("u".repeat(20)),
             authorize_key: Some("k".repeat(32)),
             authorize_storage: None,
+            swd: None,
             confirm_overwrite: None,
         };
         let cancel = AtomicBool::new(false);
@@ -3949,6 +3950,7 @@ mod tests {
             authorize_uuid: Some("testuuid12345678901".into()),
             authorize_key: Some("testkey1234567890123456789012".into()),
             authorize_storage: None,
+            swd: None,
             confirm_overwrite: None,
         };
         // Call inner logic directly via a helper (see note below)

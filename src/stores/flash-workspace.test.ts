@@ -2,6 +2,30 @@ import { describe, expect, it } from "vitest";
 import { parseFlashWorkspaceJson, WORKSPACE_VERSION } from "./flash-workspace";
 
 describe("parseFlashWorkspaceJson", () => {
+  it.each([100_000, 1_000_000, 5_000_000, 10_000_000, 20_000_000])(
+    "preserves SWD settings at %s Hz and normalizes unsupported speeds",
+    (frequency) => {
+      const input = {
+        v: WORKSPACE_VERSION,
+        selectedChipId: "gd32h77x",
+        flashSegments: [{ id: "a" }],
+        swdSettings: {
+          backend: "swd",
+          python: "C:/SDK/python.exe",
+          pack: "C:/SDK/device.pack",
+          frequency,
+          probeId: "dap1",
+        },
+      };
+      expect(
+        parseFlashWorkspaceJson(JSON.stringify(input))?.swdSettings,
+      ).toEqual(input.swdSettings);
+      input.swdSettings.frequency = -1;
+      expect(
+        parseFlashWorkspaceJson(JSON.stringify(input))?.swdSettings?.frequency,
+      ).toBe(1_000_000);
+    },
+  );
   it.each([300, 123456, 4000000])("preserves custom flash baud %s", (baud) => {
     const workspace = parseFlashWorkspaceJson(
       JSON.stringify({
