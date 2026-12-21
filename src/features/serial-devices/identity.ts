@@ -2,7 +2,6 @@ import type { TauriSerialPortRow as Row } from "@/utils/serial-port-label";
 
 export type Slot = "flash" | "debug" | "afterFlash";
 export type Bindings = Partial<Record<Slot, string>>;
-export type Mark = { name: string; role: "" | "log" | "flash_auth" };
 
 function valid(value: unknown, max: number): value is number {
   return (
@@ -15,7 +14,7 @@ function valid(value: unknown, max: number): value is number {
 
 // These fields describe the USB adapter, never the target MCU. Preserve serial
 // case and interface zero. A plain COM number is not a persistent identifier.
-export function adapter(row: Row) {
+function adapter(row: Row) {
   const serial = row.usbSerial?.trim();
   if (
     !serial ||

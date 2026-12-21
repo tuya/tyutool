@@ -16,6 +16,7 @@ import { useI18n } from "vue-i18n";
 import { faCircleNotch } from "@fortawesome/free-solid-svg-icons";
 import { useSerialDebugStore } from "@/stores/serial-debug";
 import {
+  formatSerialPortLabel,
   type TauriSerialPortRow,
   tuyaDualSerialHoverTooltip,
 } from "@/utils/serial-port-label";
@@ -102,17 +103,12 @@ const serialPortOptions = computed(() => {
   return allKnownPortRows.value.map((row) => ({
     value: row.path,
     label: availablePortRows.value.some((p) => p.path === row.path)
-      ? devices.label(row, t)
+      ? formatSerialPortLabel(row, t)
       : `${row.path} — ${t("serialDebug.conn.portUnavailable")}`,
     disabled: !availablePortRows.value.some((p) => p.path === row.path),
-    optionTooltip: devices.marks.get(devices.markId(row))?.role
-      ? undefined
-      : (tuyaDualSerialHoverTooltip(
-          row.usbVid,
-          row.usbPid,
-          row.usbInterface,
-          t,
-        ) ?? undefined),
+    optionTooltip:
+      tuyaDualSerialHoverTooltip(row.usbVid, row.usbPid, row.usbInterface, t) ??
+      undefined,
   }));
 });
 const portsLoading = ref(false);
@@ -148,15 +144,10 @@ const rebootControlPortLabel = computed(
 const rebootControlPortOptions = computed(() =>
   allKnownPortRows.value.map((row) => ({
     value: row.path,
-    label: devices.label(row, t),
-    optionTooltip: devices.marks.get(devices.markId(row))?.role
-      ? undefined
-      : (tuyaDualSerialHoverTooltip(
-          row.usbVid,
-          row.usbPid,
-          row.usbInterface,
-          t,
-        ) ?? undefined),
+    label: formatSerialPortLabel(row, t),
+    optionTooltip:
+      tuyaDualSerialHoverTooltip(row.usbVid, row.usbPid, row.usbInterface, t) ??
+      undefined,
   })),
 );
 
