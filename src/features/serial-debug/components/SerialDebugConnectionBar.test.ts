@@ -322,6 +322,30 @@ describe("SerialDebugConnectionBar reboot target UI", () => {
     );
   });
 
+  it("exposes Reboot device directly in the connection bar outside the More menu", async () => {
+    const s = useSerialDebugStore();
+    s.rememberRebootTarget("COM3", "t5ai");
+    const resetSpy = vi.spyOn(s, "deviceReset").mockResolvedValue(undefined);
+
+    mountComponent();
+    await flush();
+
+    const menu = host!.querySelector<HTMLDetailsElement>(
+      "details.device-menu",
+    )!;
+    const rebootButton = host!.querySelector<HTMLButtonElement>(
+      'button[aria-label="Reboot device"]',
+    )!;
+    expect(rebootButton).not.toBeNull();
+    expect(menu.contains(rebootButton)).toBe(false);
+    expect(menu.open).toBe(false);
+
+    rebootButton.click();
+    await flush();
+
+    expect(resetSpy).toHaveBeenCalledWith("t5ai", "COM3");
+  });
+
   it("opens the reboot target dialog on the first click when no reboot target is configured", async () => {
     const s = useSerialDebugStore();
     const flash = useFlashStore();
