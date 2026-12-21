@@ -1200,34 +1200,9 @@
     }
   },
   "devices": {
-    "count": "{n} ports",
-    "refresh": "Refresh",
-    "hint": "Labels appear in Flash and Serial Debug. Projects match ports by USB serial and interface. Scanning does not open devices.",
-    "saveError": "Could not save labels locally. Check storage permissions.",
-    "scanError": "Cannot list ports. Check the connection and refresh.",
-    "empty": "No ports found. Connect a device to get started.",
-    "generic": "Serial device",
-    "sn": "Serial number",
-    "iface": "Interface",
-    "ambiguous": "Duplicate identity · temporary labels only",
-    "stable": "Project matching available",
-    "session": "Current connection only",
-    "busy": "In use by tyutool",
-    "unknown": "Unassigned",
-    "edit": "Label",
-    "flash": "Go to Flash",
-    "debug": "Go to Debug",
-    "alias": "Port name",
-    "example": "e.g. T5AI board 1",
-    "role": "Port role",
-    "clear": "Clear label",
     "mismatch": "The saved device is missing or ambiguous. Check the device or reselect a port."
   },
   "toolbox": {
-    "devices": {
-      "name": "Serial devices",
-      "desc": "Inspect USB details, label ports and assign roles"
-    },
     "section": "TOOLS",
     "subtitle": "A collection of utilities for batch production and debugging",
     "batchFlashAuth": {

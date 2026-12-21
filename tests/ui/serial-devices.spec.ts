@@ -1,8 +1,8 @@
 import { test, expect } from "playwright/test";
 
-test("labels a dual adapter, remembers both project ports and rejects a replacement", async ({
+test("remembers both project ports of a dual adapter across port changes and rejects a replacement", async ({
   page,
-}, info) => {
+}) => {
   const usb = {
     name: "USB Dual Serial",
     usbVid: 0x1a86,
@@ -19,49 +19,42 @@ test("labels a dual adapter, remembers both project ports and rejects a replacem
     localStorage.setItem("tyutool-locale", "zh-CN");
     localStorage.setItem("tyutool-theme", "light");
   });
-  await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:9527\/?$/, (socket) => {
-    change = () =>
-      socket.send(JSON.stringify({ type: "serial_ports_changed" }));
-    socket.onMessage((raw) => {
-      const req = JSON.parse(String(raw));
-      if (req.type === "list_ports")
-        socket.send(
-          JSON.stringify({
-            type: "ports",
-            ports: [
-              ...rows,
-              { path: "COM3", name: "CH340", usbVid: 0x1a86, usbPid: 0x7523 },
-            ],
-          }),
-        );
-      if (
-        [
-          "serial_debug_open",
-          "device_reset",
-          "run_job",
-          "serial_debug_send",
-        ].includes(req.type)
-      )
-        writes.push(req.type);
-    });
-  });
-  await page.goto("/toolbox");
-  await page.locator('[data-tool-id="serial-devices"]').click();
-  const entries = page.locator(".devices .entry");
-  await expect(entries).toHaveCount(3);
-  await expect(page.locator(".devices section")).toHaveCount(2);
-  for (const [i, role] of ["flash_auth", "log"].entries()) {
-    const entry = entries.nth(i);
-    await entry.getByRole("button", { name: "标记", exact: true }).click();
-    await entry.getByRole("textbox").fill("T5AI 一号板");
-    await entry.getByRole("combobox").selectOption(role);
-    await entry.getByRole("button", { name: "保存", exact: true }).click();
-  }
-  await page.screenshot({ path: info.outputPath("devices.png") });
-  await entries.nth(1).getByRole("button", { name: "前往调试" }).click();
-  await expect(page.locator("#sd-port")).toContainText("T5AI 一号板");
+  await page.routeWebSocket(
+    new RegExp("^ws://127[.]0[.]0[.]1:9527/?$"),
+    (socket) => {
+      change = () =>
+        socket.send(JSON.stringify({ type: "serial_ports_changed" }));
+      socket.onMessage((raw) => {
+        const req = JSON.parse(String(raw));
+        if (req.type === "list_ports")
+          socket.send(
+            JSON.stringify({
+              type: "ports",
+              ports: [
+                ...rows,
+                { path: "COM3", name: "CH340", usbVid: 0x1a86, usbPid: 0x7523 },
+              ],
+            }),
+          );
+        if (
+          [
+            "serial_debug_open",
+            "device_reset",
+            "run_job",
+            "serial_debug_send",
+          ].includes(req.type)
+        )
+          writes.push(req.type);
+      });
+    },
+  );
+  await page.goto("/serial-debug");
+  await expect(page.locator("#sd-port")).toContainText("COM7");
+  await page.locator("#sd-port").click();
+  await page.getByRole("option", { name: /COM8/ }).click();
+  await expect(page.locator("#sd-port")).toContainText("COM8");
   await page.locator('a[href="/flash"]').click();
-  await expect(page.locator("#serial-port")).toContainText("T5AI 一号板");
+  await expect(page.locator("#serial-port")).toContainText("COM7");
   await page.locator(".project-switch").click();
   const dialog = page.locator("dialog.projects");
   await dialog.getByRole("button", { name: /另存为项目/ }).click();
@@ -75,7 +68,7 @@ test("labels a dual adapter, remembers both project ports and rejects a replacem
   change();
   await expect(page.locator("#serial-port")).toContainText("COM11");
   await page.reload();
-  await expect(page.locator("#serial-port")).toContainText("T5AI 一号板");
+  await expect(page.locator("#serial-port")).toContainText("COM11");
   await page.locator('a[href="/serial-debug"]').click();
   await expect(page.locator("#sd-port")).toContainText("COM12");
   await page.locator('a[href="/flash"]').click();

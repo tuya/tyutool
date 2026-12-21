@@ -9,38 +9,35 @@ const port = {
   usbPid: 0x7523,
   usbSerial: "BOARD-01",
 };
-const mark = { name: "Bench", role: "log" } as const;
 beforeEach(() => localStorage.clear());
 
 it.each(["", "000000", "UNKNOWN", undefined])(
-  "keeps %s serial labels only until disconnect",
+  "ignores missing or placeholder %s serial numbers for project bindings",
   (usbSerial) => {
     const devices = useSerialDevicesStore(createPinia());
     const row = { ...port, usbSerial };
     devices.scan([row]);
-    devices.save(row, mark);
+    devices.choose("flash", row.path);
     expect(devices.keys.size).toBe(0);
-    expect(devices.marks.get(devices.markId(row))).toEqual(mark);
-    expect(JSON.stringify(localStorage)).not.toContain(mark.name);
-    devices.scan([]);
-    devices.scan([row]);
-    expect(devices.marks.size).toBe(0);
+    expect(devices.bindings.flash).toBeUndefined();
+    expect(devices.resolve("flash", row.path)).toBe(row.path);
+    expect(devices.mismatch("flash", row.path)).toBe(false);
   },
 );
 it("keeps a known collision blocked after reload even if only one adapter remains", () => {
   const devices = useSerialDevicesStore(createPinia());
   devices.scan([port]);
   devices.choose("flash", port.path);
-  devices.save(port, mark);
   const other = { ...port, path: "COM2" };
   devices.scan([other, port]);
   expect(devices.resolve("flash", port.path)).toBe("");
+  expect(devices.mismatch("flash", port.path)).toBe(true);
   const restored = useSerialDevicesStore(createPinia());
   restored.bindings = { ...devices.bindings };
   restored.scan([other]);
-  expect(restored.ambiguous(other)).toBe(true);
+  expect(restored.keys.size).toBe(0);
   expect(restored.resolve("flash", port.path)).toBe("");
-  expect(restored.marks.has(restored.markId(other))).toBe(false);
+  expect(restored.mismatch("flash", port.path)).toBe(true);
 });
 it("requires the interface for dual adapters and preserves interface zero", () => {
   const devices = useSerialDevicesStore(createPinia());

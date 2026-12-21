@@ -30,17 +30,11 @@ const authBaudSelectVal = computed({
 });
 
 const serialPortOptions = computed<TySelectOption[]>(() => {
-  const realPorts: TySelectOption[] = ctx.SERIAL_PORT_OPTIONS.map((p) => {
-    const row = devices.rows.find((r) => r.path === p.value);
-    return {
-      value: p.value,
-      label: row ? devices.label(row, t) : p.label,
-      ...(p.optionTooltip &&
-      !(row && devices.marks.get(devices.markId(row))?.role)
-        ? { optionTooltip: p.optionTooltip }
-        : {}),
-    };
-  });
+  const realPorts: TySelectOption[] = ctx.SERIAL_PORT_OPTIONS.map((p) => ({
+    value: p.value,
+    label: p.label,
+    ...(p.optionTooltip ? { optionTooltip: p.optionTooltip } : {}),
+  }));
   if (ctx.isPortFreeChipId(ctx.selectedChipId) && !isAuthTab.value) {
     return [{ value: "auto", label: "USB Mass Storage (Auto)" }, ...realPorts];
   }

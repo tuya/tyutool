@@ -1200,34 +1200,9 @@
     }
   },
   "devices": {
-    "count": "{n} 个串口",
-    "refresh": "刷新",
-    "hint": "标记名称和用途后，可在烧录和调试页面看到。项目按 USB 序列号和接口匹配串口，检测不会打开设备。",
-    "saveError": "本机标记保存失败，请检查存储权限。",
-    "scanError": "无法获取串口列表，请检查连接并刷新。",
-    "empty": "未发现串口，请接入设备。",
-    "generic": "串口设备",
-    "sn": "序列号",
-    "iface": "接口",
-    "ambiguous": "身份重复，仅本次标记",
-    "stable": "支持项目记忆",
-    "session": "仅本次连接",
-    "busy": "工具内占用中",
-    "unknown": "未标记",
-    "edit": "标记",
-    "flash": "前往烧录",
-    "debug": "前往调试",
-    "alias": "串口名称",
-    "example": "例如 T5AI 一号板",
-    "role": "串口用途",
-    "clear": "清除标记",
     "mismatch": "项目记忆的设备未连接或身份不唯一，请检查设备或重新选择串口。"
   },
   "toolbox": {
-    "devices": {
-      "name": "串口设备",
-      "desc": "查看 USB 信息，标记设备名称和串口用途"
-    },
     "section": "工具",
     "subtitle": "面向批量生产与调试的实用工具集合",
     "batchFlashAuth": {
