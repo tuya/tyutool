@@ -31,11 +31,13 @@ export interface FlashOperationResult extends FlashOperationSnapshot {
 
 export type ErasePresetKind = "authInfo" | "fullChipNoRf" | "fullChip";
 
-// Mirrors tyutool_core::FirmwareInspection.
+// Mirrors tyutool_core::FirmwareInspection (see src/bindings/FirmwareInspection.ts).
 export interface FirmwareInspection {
   size: number;
   sha256: string;
   espId: number | null;
+  detectedChip?: string | null;
+  detectedConfidence?: "high" | "medium" | null;
 }
 
 export interface FlashSegment {

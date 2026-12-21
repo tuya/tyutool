@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useFirmwareFlashContext } from "../context";
+import { recordRecentChip } from "../chip-picker";
 import { formatBytes, type PlannedSegment } from "../flash-plan";
 import { formatBigIntAddrHex, parseHexAddr } from "../hex";
 
@@ -51,6 +52,20 @@ function locate(r: PlannedSegment) {
       break;
     }
   }
+}
+const suggestedChip = computed(() => {
+  const detected = plan.value?.detectedChip;
+  if (!detected || detected.chipId === ctx.selectedChipId) return null;
+  return {
+    chipId: detected.chipId,
+    confidence: detected.confidence,
+    label: t(`flash.chips.${detected.chipId}`),
+  };
+});
+function switchToSuggestedChip() {
+  if (!suggestedChip.value || ctx.busy) return;
+  recordRecentChip(suggestedChip.value.chipId);
+  ctx.selectChip(suggestedChip.value.chipId);
 }
 function fit(r: PlannedSegment) {
   const seg = ctx.flashSegments[r.index];
@@ -200,6 +215,27 @@ function fit(r: PlannedSegment) {
     >
       {{ msg }}
     </p>
+    <div
+      v-if="suggestedChip"
+      class="issue chip-suggestion"
+      :class="suggestedChip.confidence === 'high' ? 'warning' : 'hint'"
+    >
+      <span>
+        {{
+          suggestedChip.confidence === "high"
+            ? t("chipPicker.firmwareDetected", { chip: suggestedChip.label })
+            : t("flash.plan.filenameHint", { chip: suggestedChip.label })
+        }}
+      </span>
+      <button
+        type="button"
+        class="chip-switch-btn"
+        :disabled="ctx.busy"
+        @click="switchToSuggestedChip"
+      >
+        {{ t("flash.plan.switchChip", { chip: suggestedChip.label }) }}
+      </button>
+    </div>
   </section>
 </template>
 <style scoped>
@@ -364,6 +400,35 @@ summary {
   border-radius: 6px;
   background: color-mix(in srgb, currentColor 7%, transparent);
   line-height: 1.5;
+}
+.chip-suggestion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.chip-suggestion.hint {
+  color: var(--ty-text-muted);
+  background: var(--ty-surface-muted);
+}
+.chip-switch-btn {
+  padding: 2px 9px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--ty-primary) 45%, transparent);
+  background: color-mix(in srgb, var(--ty-primary) 12%, var(--ty-surface));
+  color: var(--ty-primary);
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.chip-switch-btn:hover:not(:disabled) {
+  background: var(--ty-primary);
+  color: #ffffff;
+}
+.chip-switch-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 @container (max-width:460px) {
   .scale span:nth-child(even) {

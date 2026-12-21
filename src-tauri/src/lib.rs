@@ -269,6 +269,13 @@ async fn inspect_firmware(path: String) -> Result<tyutool_core::FirmwareInspecti
 }
 
 #[tauri::command]
+async fn probe_chip_cmd(port: Option<String>) -> Result<tyutool_core::ChipProbeResult, String> {
+    tauri::async_runtime::spawn_blocking(move || tyutool_core::probe_chip(port.as_deref()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn check_port_available_cmd(port: String) -> tyutool_core::PortCheckResult {
     match tauri::async_runtime::spawn_blocking(move || tyutool_core::check_port_available(&port))
         .await
@@ -729,6 +736,7 @@ pub fn run() {
             serial_debug::device_reset_cmd,
             serial_debug::serial_debug_device_reset_cmd,
             inspect_firmware,
+            probe_chip_cmd,
             check_port_available_cmd,
             check_file_exists,
             updater::fetch_url,

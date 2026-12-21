@@ -5,6 +5,8 @@ import { useProjectsStore } from "@/stores/projects";
 import { computed, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useFirmwareFlashContext } from "../context";
+import { usbChipCandidates } from "../chip-picker";
+import TyChipPicker from "@/components/TyChipPicker.vue";
 import TySelect, { type TySelectOption } from "@/components/TySelect.vue";
 import TyConnectionBar from "@/components/TyConnectionBar.vue";
 import TyBaudRateInput from "@/components/TyBaudRateInput.vue";
@@ -90,12 +92,11 @@ const standardBaudOptions = computed<TySelectOption[]>(() =>
   })),
 );
 
-const chipOptions = computed<TySelectOption[]>(() =>
-  (isAuthTab.value ? ctx.AUTH_CHIP_IDS : ctx.CHIP_IDS).map((c) => ({
-    value: c,
-    label: t(`flash.chips.${c}`),
-  })),
-);
+const suggestedChip = computed(() => {
+  const detected = ctx.flashPlan?.detectedChip;
+  if (!detected || detected.chipId === ctx.selectedChipId) return null;
+  return { chipId: detected.chipId, confidence: detected.confidence };
+});
 
 const serialPortValue = computed({
   get: () => {
@@ -112,21 +113,14 @@ const serialPortValue = computed({
   },
 });
 
+const usbCandidates = computed(() =>
+  usbChipCandidates(devices.rows, serialPortValue.value),
+);
+
 const chipValue = computed({
   get: () => ctx.selectedChipId,
   set: (val: string) => {
-    const wasPortFree = ctx.isPortFreeChipId(ctx.selectedChipId);
-    const willBePortFree = ctx.isPortFreeChipId(val);
-    ctx.selectedChipId = val;
-    if (!wasPortFree && willBePortFree && !isAuthTab.value) {
-      ctx.selectedSerialPort = "auto";
-    } else if (
-      wasPortFree &&
-      !willBePortFree &&
-      ctx.selectedSerialPort === "auto"
-    ) {
-      ctx.selectedSerialPort = ctx.SERIAL_PORT_OPTIONS[0]?.value ?? "";
-    }
+    ctx.selectChip(val);
   },
 });
 </script>
@@ -233,11 +227,16 @@ const chipValue = computed({
         >
           {{ t("flash.chip") }}
         </label>
-        <TySelect
+        <TyChipPicker
           id="chip-select"
           v-model="chipValue"
-          :options="chipOptions"
+          :include-auth-only="isAuthTab"
           :disabled="ctx.busy"
+          :detectable="!isGd32"
+          :probe-port="serialPortValue"
+          :suggested-chip="suggestedChip"
+          :usb-candidates="usbCandidates"
+          :shortcut="true"
           class="min-w-0 w-[9rem] max-w-[13rem]"
         />
       </div>

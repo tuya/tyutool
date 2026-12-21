@@ -25,14 +25,14 @@ use tokio_tungstenite::{
     },
 };
 use tyutool_core::{
-    create_serial_debug_state_resilient, device_reset_dtr_rts, list_serial_ports, run_job,
-    serial_debug_fail_backfill_if_current, serial_debug_finalize_pending,
+    create_serial_debug_state_resilient, device_reset_dtr_rts, list_serial_ports, probe_chip,
+    run_job, serial_debug_fail_backfill_if_current, serial_debug_finalize_pending,
     serial_debug_finish_backfill_if_current, serial_debug_ingest_lines,
-    serial_debug_scan_filter_matches, serial_debug_spawn_chunk_bridge, ArchivedChunk, DebugChunk,
-    DebugConfig, FlashJob, SerialDebugArchiveReader, SerialDebugChunkBridgeHandle,
-    SerialDebugFilterBackfillSnapshot, SerialDebugFilterDefinition, SerialDebugFilterPage,
-    SerialDebugFilterStats, SerialDebugGeneration, SerialDebugSession, SerialDebugSessionPage,
-    SerialDebugSink, SerialPortEntry,
+    serial_debug_scan_filter_matches, serial_debug_spawn_chunk_bridge, ArchivedChunk,
+    ChipProbeResult, ChipProbeStatus, DebugChunk, DebugConfig, FlashJob, SerialDebugArchiveReader,
+    SerialDebugChunkBridgeHandle, SerialDebugFilterBackfillSnapshot, SerialDebugFilterDefinition,
+    SerialDebugFilterPage, SerialDebugFilterStats, SerialDebugGeneration, SerialDebugSession,
+    SerialDebugSessionPage, SerialDebugSink, SerialPortEntry,
 };
 
 // ── Client → Server ──────────────────────────────────────────────────────────
@@ -50,6 +50,10 @@ pub enum ClientMessage {
     ListSwdProbes {
         python: String,
         request_id: String,
+    },
+    ProbeChip {
+        #[serde(default)]
+        port: Option<String>,
     },
     DeviceReset {
         port: String,
@@ -130,6 +134,9 @@ pub enum ServerMessage {
     SerialPortsChanged,
     Ports {
         ports: Vec<SerialPortEntry>,
+    },
+    ProbeChipResult {
+        result: ChipProbeResult,
     },
     DeviceResetResult {
         ok: bool,
@@ -532,6 +539,28 @@ async fn handle_connection_in(
             ClientMessage::ListPorts => {
                 let ports = list_serial_ports().unwrap_or_default();
                 let _ = sink_tx.send(ServerMessage::Ports { ports });
+            }
+            ClientMessage::ProbeChip { port } => {
+                let join = tokio::task::spawn_blocking(move || probe_chip(port.as_deref()));
+                let outcome = tokio::time::timeout(Duration::from_secs(10), join).await;
+                let result = match outcome {
+                    Ok(Ok(res)) => res,
+                    Ok(Err(join_e)) => ChipProbeResult {
+                        status: ChipProbeStatus::NotFound,
+                        chip_id: None,
+                        candidates: Vec::new(),
+                        method: None,
+                        detail: Some(format!("probe task join: {join_e}")),
+                    },
+                    Err(_elapsed) => ChipProbeResult {
+                        status: ChipProbeStatus::NotFound,
+                        chip_id: None,
+                        candidates: Vec::new(),
+                        method: None,
+                        detail: Some("chip probe timed out".to_string()),
+                    },
+                };
+                let _ = sink_tx.send(ServerMessage::ProbeChipResult { result });
             }
             ClientMessage::DeviceReset { port, chip_id } => {
                 // Run on blocking pool so serial `open()` / DTR/RTS never stalls the WS task.
@@ -1300,6 +1329,18 @@ mod tests {
     fn deserialize_list_ports() {
         let msg: ClientMessage = serde_json::from_str(r#"{"type":"list_ports"}"#).unwrap();
         assert!(matches!(msg, ClientMessage::ListPorts));
+    }
+
+    #[test]
+    fn deserialize_probe_chip() {
+        let msg: ClientMessage =
+            serde_json::from_str(r#"{"type":"probe_chip","port":"/dev/ttyUSB0"}"#).unwrap();
+        assert!(matches!(msg, ClientMessage::ProbeChip { port: Some(p) } if p == "/dev/ttyUSB0"));
+        let msg_no_port: ClientMessage = serde_json::from_str(r#"{"type":"probe_chip"}"#).unwrap();
+        assert!(matches!(
+            msg_no_port,
+            ClientMessage::ProbeChip { port: None }
+        ));
     }
 
     #[test]

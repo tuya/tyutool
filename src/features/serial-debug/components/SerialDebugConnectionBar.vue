@@ -29,7 +29,9 @@ import {
   normalizeChipId,
   type ChipId,
 } from "@/features/firmware-flash/constants";
+import { usbChipCandidates } from "@/features/firmware-flash/chip-picker";
 import { usePortManagerStore } from "@/stores/port-manager";
+import TyChipPicker from "@/components/TyChipPicker.vue";
 import TySelect from "@/components/TySelect.vue";
 import TyBaudRateInput from "@/components/TyBaudRateInput.vue";
 import TyConnectionBar from "@/components/TyConnectionBar.vue";
@@ -151,12 +153,15 @@ const rebootControlPortOptions = computed(() =>
   })),
 );
 
-const rebootChipOptions = computed(() =>
-  CHIP_IDS.map((chipId) => ({
-    value: chipId,
-    label: t(`flash.chips.${chipId}`),
-  })),
+const rebootUsbCandidates = computed(() =>
+  usbChipCandidates(allKnownPortRows.value, draftRebootControlPort.value),
 );
+
+function onSelectRebootChip(chipId: string): void {
+  if (isChipId(chipId)) {
+    draftRebootChipId.value = chipId;
+  }
+}
 
 const baudRateValid = ref(true);
 const selectedBaudRate = computed({
@@ -585,10 +590,13 @@ onDeactivated(() => {
             <span class="conn-field-label mb-1 text-xs font-semibold">{{
               t("serialDebug.conn.rebootTargetChip")
             }}</span>
-            <TySelect
-              v-model="draftRebootChipId"
-              :options="rebootChipOptions"
+            <TyChipPicker
+              :model-value="draftRebootChipId"
               :aria-label="t('serialDebug.conn.rebootTargetChip')"
+              :detectable="true"
+              :probe-port="draftRebootControlPort"
+              :usb-candidates="rebootUsbCandidates"
+              @update:model-value="onSelectRebootChip"
             />
           </label>
         </div>

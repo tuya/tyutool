@@ -388,6 +388,8 @@
       "alignment": "Align the start of segment {n} to 4 KiB.",
       "reserved": "Segment {n} may overwrite device data from {start}, including credentials or calibration.",
       "mismatch": "Segment {n} appears to target {target}. The selected chip is {chip}.",
+      "switchChip": "Switch to {chip}",
+      "filenameHint": "Firmware filename suggests {chip}.",
       "confirm": "Review before flashing",
       "proceed": "Flash anyway",
       "gap": "Outside this write",
@@ -1246,6 +1248,33 @@
   },
   "devices": {
     "mismatch": "The saved device is missing or ambiguous. Check the device or reselect a port."
+  },
+  "chipPicker": {
+    "searchPlaceholder": "Search chip, module (T3-U, CB3S) or vendor…",
+    "searchAria": "Search chip platforms",
+    "clearSearch": "Clear search",
+    "detect": "Detect",
+    "detecting": "Detecting…",
+    "detectTooltip": "Probe the connected device over the selected port or USB (may reset the target)",
+    "probeError": "Detection failed: {error}",
+    "probeConfirmed": "Confirmed connected chip: {chip}.",
+    "probePortBusy": "Selected port is busy. Close the active session before detecting.",
+    "probePortBusyDetail": "Selected port is busy ({holder}). Close it before detecting.",
+    "probeNarrowed": "Possible matches — pick one:",
+    "probeNotFound": "No chip detected. If your board lacks auto-reset, hold BOOT and press RESET before retrying, or search below.",
+    "firmwareDetected": "Firmware header matches {chip}.",
+    "filenameHint": "Firmware filename suggests {chip}.",
+    "usbNarrowed": "Espressif native USB detected:",
+    "switchAction": "Switch",
+    "recent": "Recent",
+    "noMatches": "No chips matching “{query}”.",
+    "browseAll": "Clear search and browse all platforms",
+    "groups": {
+      "tuya": "Tuya T-Series",
+      "espressif": "Espressif ESP32",
+      "jieli": "JieLi (USB)",
+      "other": "Other Platforms"
+    }
   },
   "toolbox": {
     "section": "TOOLS",

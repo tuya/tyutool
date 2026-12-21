@@ -29,11 +29,20 @@ mod authorize;
 pub mod batch_auth;
 #[cfg(feature = "excel")]
 pub mod batch_slot;
+pub mod chip_catalog;
+pub mod chip_probe;
 pub mod diagnostics;
 mod error;
 mod firmware_inspection;
 pub mod flash_event;
-pub use firmware_inspection::{inspect_firmware, FirmwareInspection};
+pub use chip_catalog::{
+    chip_catalog, ChipCapabilities, ChipDescriptor, ChipErasePresets, ChipFamily, ChipTransport,
+    ErasePresetSpec,
+};
+pub use chip_probe::{probe_chip, ChipProbeResult, ChipProbeStatus};
+pub use firmware_inspection::{
+    detect_chip_from_filename, inspect_firmware, FirmwareDetectionConfidence, FirmwareInspection,
+};
 mod job;
 mod job_control;
 pub mod paths;
