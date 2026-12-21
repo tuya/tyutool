@@ -440,6 +440,22 @@ onDeactivated(() => {
         {{ t("serialDebug.conn.settings") }}
       </button>
 
+      <button
+        type="button"
+        class="conn-btn-action flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all duration-150"
+        :disabled="!s.port.trim() && allKnownPortRows.length === 0"
+        :aria-label="t('serialDebug.conn.deviceReset')"
+        :title="t('serialDebug.conn.deviceResetHint')"
+        @click="triggerDeviceReset"
+      >
+        <FontAwesomeIcon
+          :icon="['fas', 'power-off']"
+          class="size-3.5 shrink-0"
+          aria-hidden="true"
+        />
+        {{ t("serialDebug.conn.deviceReset") }}
+      </button>
+
       <details
         ref="deviceMenu"
         class="device-menu relative"
@@ -454,21 +470,6 @@ onDeactivated(() => {
           class="absolute right-0 z-30 mt-1 flex w-max max-w-96 flex-wrap items-center gap-2 rounded-lg border border-[var(--ty-border)] bg-[var(--ty-surface)] p-2 shadow-lg"
           @click="closeMenu"
         >
-          <button
-            type="button"
-            class="conn-btn-action flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all duration-150"
-            :disabled="!s.port.trim() && allKnownPortRows.length === 0"
-            :aria-label="t('serialDebug.conn.deviceReset')"
-            :title="t('serialDebug.conn.deviceResetHint')"
-            @click="triggerDeviceReset"
-          >
-            <FontAwesomeIcon
-              :icon="['fas', 'power-off']"
-              class="size-3.5 shrink-0"
-              aria-hidden="true"
-            />
-            {{ t("serialDebug.conn.deviceReset") }}
-          </button>
           <span class="text-xs text-[var(--ty-text-muted)]">
             {{ t("serialDebug.conn.rebootControlPort") }}:
             {{ rebootControlPortLabel }}
