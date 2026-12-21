@@ -133,6 +133,27 @@ fn detect_install_type() -> String {
 }
 
 #[tauri::command]
+async fn preview_qio_cmd(
+    path: String,
+    swd: bool,
+) -> Result<Vec<tyutool_core::QioPartition>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        tyutool_core::preview_qio(std::path::Path::new(&path), swd)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_swd_probes_cmd(python: String) -> Result<Vec<tyutool_core::SwdProbe>, String> {
+    tauri::async_runtime::spawn_blocking(move || tyutool_core::list_swd_probes(&python))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn list_serial_ports_cmd() -> Result<Vec<tyutool_core::SerialPortEntry>, String> {
     let ports = tyutool_core::list_serial_ports().map_err(|e| {
         log::error!("[Serial] Failed to enumerate ports: {}", e);
@@ -692,6 +713,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             list_serial_ports_cmd,
+            list_swd_probes_cmd,
+            preview_qio_cmd,
             flash_run,
             authorize_confirm_cmd,
             flash_cancel,

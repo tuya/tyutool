@@ -90,7 +90,7 @@ export function planFlash(chip: string, segments: FlashSegment[]) {
   const errors: string[] = [];
   const unreadable: number[] = [];
   const warnings: string[] = [];
-  const packaged = chip.startsWith("jieli");
+  const packaged = chip.startsWith("jieli") || chip === "gd32h77x";
   const mapped = chip === "gd32vw553" || chip === "rtl8711daf";
   const { authInfo } = manifest.erasePresets;
   const reserved = authInfo
@@ -121,6 +121,9 @@ export function planFlash(chip: string, segments: FlashSegment[]) {
       errors.push(t("flash.plan.empty", { n }));
       continue;
     }
+    // The QIO preview validates physical partitions. Hidden raw segment addresses
+    // may belong to the previous chip and do not describe the package.
+    if (chip === "gd32h77x") continue;
     if (startRaw === null || endRaw === null) {
       errors.push(t("flash.plan.invalid", { n }));
       continue;

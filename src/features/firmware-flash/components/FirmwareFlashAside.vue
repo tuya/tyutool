@@ -141,7 +141,13 @@ watch(
               {{ ctx.operationResult.port }}
             </dd>
           </div>
-          <div class="min-w-0">
+          <div
+            v-if="
+              ctx.operationResult.op !== 'flash' ||
+              ctx.operationResult.chipId !== 'gd32h77x'
+            "
+            class="min-w-0"
+          >
             <dt class="text-[var(--ty-text-muted)]">{{ t("flash.baud") }}</dt>
             <dd class="mt-0.5 tabular-nums">{{ ctx.operationResult.baud }}</dd>
           </div>

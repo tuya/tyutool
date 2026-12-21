@@ -59,9 +59,23 @@ pub enum JobDetails {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlashTransferOperation {
+    Erase,
+    Write,
+    Verify,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FlashPhase {
+    /// A bounded transfer whose byte progress may be unavailable until completion.
+    Transfer {
+        operation: FlashTransferOperation,
+        address: u32,
+        bytes: u32,
+    },
     Handshake,
     ReadFlashId,
     Unprotect,
@@ -287,6 +301,7 @@ mod tests {
             authorize_uuid: Some("u".into()),
             authorize_key: None,
             authorize_storage: None,
+            swd: None,
             confirm_overwrite: None,
         };
         let s = JobSummary::from_job(&job);
@@ -325,6 +340,7 @@ mod tests {
             authorize_uuid: None,
             authorize_key: None,
             authorize_storage: None,
+            swd: None,
             confirm_overwrite: None,
         };
         let s = JobSummary::from_job(&job);

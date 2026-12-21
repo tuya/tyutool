@@ -69,8 +69,11 @@ jobs:
       # offline (cache, digest and manifest parsing) and reach no network.
       - name: Clippy and test tyutool-core's optional features
         run: |
-          cargo clippy -p tyutool-core --all-targets --features zip,excel,mock-chip,record-io,download,serial-hotplug -- -D warnings
-          cargo test -p tyutool-core --features zip,excel,mock-chip,record-io,download,serial-hotplug
+          cargo clippy -p tyutool-core --all-targets --features zip,excel,mock-chip,record-io,download,serial-hotplug,gd32h77x -- -D warnings
+          cargo test -p tyutool-core --features zip,excel,mock-chip,record-io,download,serial-hotplug,gd32h77x
+      - name: SWD progress adapter
+        # The SWD progress adapter's tests use fake pyOCD classes and no hardware or third-party Python packages.
+        run: python3 -m unittest discover -s crates/tyutool-core/src/plugins/gd32h77x -p pyocd_progress_test.py
       - name: Bindings are up to date
         run: |
           cargo test -p tyutool-core --features ts-rs

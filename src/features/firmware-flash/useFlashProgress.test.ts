@@ -265,17 +265,42 @@ describe("useFlashProgress reducer", () => {
     expect(p.phaseIndeterminate.value).toBe(false);
   });
 
-  it("registers a struct-variant phase only when its key is in PHASE_STYLES", () => {
+  it("switches from verification to writing for a segment phase", () => {
     const { p } = make();
-    // write_segment is NOT in PHASE_STYLES → ignored, phase stays as set
-    p.handleFlashProgressPayload({ kind: "phase", phase: "erase" } as never);
-    expect(p.currentBackendPhase.value).toBe("erase");
+    p.handleFlashProgressPayload({ kind: "phase", phase: "verify" } as never);
+    p.phaseProgress.value = 100;
     p.handleFlashProgressPayload({
       kind: "phase",
       phase: { write_segment: { current: 1, total: 3 } },
     } as never);
-    // Unregistered phase ignored: still "erase"
-    expect(p.currentBackendPhase.value).toBe("erase");
+    expect(p.currentBackendPhase.value).toBe("write");
+    expect(p.phaseProgress.value).toBe(0);
+  });
+
+  it("logs each bounded transfer and waits without inventing percent progress", () => {
+    vi.useFakeTimers();
+    const { p, appendLog } = make();
+    p.handleFlashProgressPayload({
+      kind: "phase",
+      phase: {
+        transfer: { operation: "write", address: 0x08200000, bytes: 131072 },
+      },
+    });
+    expect(p.currentBackendPhase.value).toBe("write");
+    expect(appendLog).toHaveBeenCalledWith(
+      expect.stringContaining("0x08200000"),
+    );
+    vi.advanceTimersByTime(2000);
+    expect(p.phaseIndeterminate.value).toBe(true);
+    expect(p.phaseProgress.value).toBe(0);
+    p.handleFlashProgressPayload({ kind: "percent", value: 100 });
+    expect(p.phaseIndeterminate.value).toBe(false);
+    expect(appendLog).toHaveBeenCalledTimes(2);
+    p.handleFlashProgressPayload({ kind: "percent", value: 100 });
+    expect(appendLog).toHaveBeenCalledTimes(2);
+    p.handleFlashProgressPayload({ kind: "phase", phase: "reboot" });
+    expect(p.currentBackendPhase.value).toBe("reboot");
+    p.cancelIndeterminateCheck();
   });
 
   it("ignores an unregistered string phase (handshake) and keeps bar state", () => {
@@ -355,9 +380,9 @@ describe("useFlashProgress reducer", () => {
     const { p, appendLog } = make();
     p.handleFlashProgressPayload({
       kind: "milestone",
-      milestone: "verify_passed",
+      milestone: "future_milestone",
     } as never);
-    expect(appendLog).toHaveBeenCalledWith("[verify_passed]");
+    expect(appendLog).toHaveBeenCalledWith("[future_milestone]");
   });
 
   it("string milestone with an i18n key logs the translated text", () => {
@@ -398,13 +423,15 @@ describe("useFlashProgress reducer", () => {
     );
   });
 
-  it("object milestone (connected) logs its first-key fallback", () => {
+  it("connected milestone logs the device information", () => {
     const { p, appendLog } = make();
     p.handleFlashProgressPayload({
       kind: "milestone",
       milestone: { connected: { chip_info: "BK7231N" } },
     } as never);
-    expect(appendLog).toHaveBeenCalledWith("[connected]");
+    expect(appendLog).toHaveBeenCalledWith(
+      `${i18n.global.t("flash.log.milestone.connected")}: BK7231N`,
+    );
   });
 
   it("auth_read_complete milestone shows the secure modal and logs", () => {

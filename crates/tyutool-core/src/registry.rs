@@ -41,6 +41,11 @@ pub struct FlashPluginRegistry {
 impl FlashPluginRegistry {
     pub fn new() -> Self {
         let mut plugins: HashMap<String, Arc<dyn FlashPlugin>> = HashMap::new();
+        #[cfg(feature = "gd32h77x")]
+        plugins.insert(
+            "GD32H77X".into(),
+            Arc::new(crate::plugins::gd32h77x::Gd32h77xPlugin),
+        );
 
         plugins.insert("BK7231N".to_string(), Arc::new(Bk7231nPlugin));
         log::debug!("Registered flash plugin: BK7231N");
@@ -176,7 +181,13 @@ where
         ),
     }
 
-    let result = if matches!(job.mode, FlashMode::Authorize) {
+    let result = if job.swd.is_some()
+        && (job.normalized_chip_id() != "GD32H77X" || job.mode != FlashMode::Flash)
+    {
+        Err(FlashError::Plugin(
+            "SWD options require GD32H77X package flashing".into(),
+        ))
+    } else if matches!(job.mode, FlashMode::Authorize) {
         log::info!("run_job: Authorize mode on port={}", job.port);
         crate::authorize::run_authorize(job, cancel, &progress)
     } else {
@@ -308,9 +319,14 @@ mod tests {
     fn list_chip_ids_only_real_plugins() {
         let r = FlashPluginRegistry::new();
         let ids = r.list_chip_ids();
-        // The 17 real chip entries (including jieli/jieli-wl82/jieli-wl83 and rtl8711daf), plus the fake device when `mock-chip` is on.
-        let expected = if cfg!(feature = "mock-chip") { 18 } else { 17 };
+        // Base entries plus explicitly enabled USB and mock plugins.
+        let expected =
+            17 + usize::from(cfg!(feature = "mock-chip")) + usize::from(cfg!(feature = "gd32h77x"));
         assert_eq!(ids.len(), expected, "unexpected registry contents: {ids:?}");
+        assert_eq!(
+            ids.contains(&"GD32H77X".to_string()),
+            cfg!(feature = "gd32h77x")
+        );
         assert!(ids.contains(&"BK7231N".to_string()));
         assert!(ids.contains(&"T2".to_string()));
         assert!(ids.contains(&"T3".to_string()));
@@ -326,6 +342,26 @@ mod tests {
         assert!(ids.contains(&"GD32VW553".to_string()));
         assert!(ids.contains(&"RTL8711DAF".to_string()));
         assert!(ids.contains(&"JIELI".to_string()));
+    }
+
+    #[test]
+    fn swd_options_never_fall_through_to_uart_or_authorization() {
+        for (mode, chip) in [
+            (FlashMode::Flash, "ESP32"),
+            (FlashMode::Authorize, "GD32H77X"),
+        ] {
+            let mut job = FlashJob::new(mode, chip, "nonexistent", 115200);
+            job.swd = Some(crate::SwdOptions {
+                python: String::new(),
+                pack: String::new(),
+                frequency_hz: 1_000_000,
+            });
+            let result = run_job(&job, &std::sync::atomic::AtomicBool::new(false), |_| {});
+            assert!(result
+                .expect_err("SWD operation guard")
+                .to_string()
+                .contains("SWD options require"));
+        }
     }
 
     #[test]
@@ -348,6 +384,7 @@ mod tests {
             authorize_uuid: None,
             authorize_key: None,
             authorize_storage: None,
+            swd: None,
             confirm_overwrite: None,
         };
         let cancel = AtomicBool::new(false);
@@ -379,6 +416,7 @@ mod tests {
             authorize_uuid: None,
             authorize_key: None,
             authorize_storage: None,
+            swd: None,
             confirm_overwrite: None,
         };
         let cancel = AtomicBool::new(false);

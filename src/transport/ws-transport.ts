@@ -7,6 +7,7 @@
 
 import type {
   FlashJobPayload,
+  QioPartition,
   FlashProgressPayload,
 } from "@/features/firmware-flash/flash-ipc-types";
 import type {
@@ -36,6 +37,89 @@ export interface WsProgressEvent {
 }
 
 export class WsTransport {
+  async listSwdProbes(
+    python: string,
+  ): Promise<Array<{ id: string; label: string }>> {
+    return this.requestData(
+      { type: "list_swd_probes", python },
+      "swd_probes",
+      "probes",
+    );
+  }
+
+  async previewQio(file: File, swd: boolean): Promise<QioPartition[]> {
+    const content = bufferToBase64(await file.arrayBuffer());
+    return this.requestData(
+      { type: "preview_qio", content, swd },
+      "qio_preview",
+      "partitions",
+    );
+  }
+
+  private async requestData<T>(
+    request:
+      | { type: "list_swd_probes"; python: string }
+      | { type: "preview_qio"; content: string; swd: boolean },
+    responseType: string,
+    field: "probes" | "partitions",
+  ): Promise<T> {
+    const ws = await this.connect();
+    const requestId = this.newSerialDebugRequestId(request.type);
+    return new Promise((resolve, reject) => {
+      const finish = () => {
+        clearTimeout(timer);
+        ws.removeEventListener("message", handler);
+        ws.removeEventListener("close", closed);
+        ws.removeEventListener("error", closed);
+      };
+      const closed = () => {
+        finish();
+        reject(new Error("Local request connection closed"));
+      };
+      const timer = setTimeout(() => {
+        finish();
+        reject(new Error("Local request timed out"));
+      }, 65000);
+      const handler = (event: MessageEvent) => {
+        let msg: {
+          type: string;
+          request_id?: string;
+          probes?: T;
+          partitions?: T;
+          message?: string;
+        };
+        try {
+          msg = JSON.parse(event.data as string) as typeof msg;
+        } catch {
+          return;
+        }
+        if (msg.request_id !== requestId) return;
+        if (msg.type === responseType) {
+          finish();
+          const result = msg[field];
+          if (result) resolve(result);
+          else reject(new Error("Missing response data"));
+        } else if (msg.type === "error") {
+          finish();
+          reject(new Error(msg.message));
+        }
+      };
+      ws.addEventListener("message", handler);
+      ws.addEventListener("close", closed);
+      ws.addEventListener("error", closed);
+      try {
+        ws.send(
+          JSON.stringify({
+            ...request,
+            request_id: requestId,
+          }),
+        );
+      } catch (error) {
+        finish();
+        reject(error);
+      }
+    });
+  }
   private connectedBefore = false;
   private sessionListeners = new Set<() => void>();
   private filterListeners = new Set<

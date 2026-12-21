@@ -114,6 +114,60 @@ function latest(): MockWebSocket {
   return MockWebSocket.instances[MockWebSocket.instances.length - 1];
 }
 
+it("sends the selected QIO bytes and correlates the preview", async () => {
+  const transport = new WsTransport();
+  const result = transport.previewQio(new File(["QIO"], "test.bin"), true);
+  await flush();
+  const ws = latest();
+  ws.open();
+  await flush();
+  const request = ws.lastSent as { request_id: string };
+  expect(request).toMatchObject({
+    type: "preview_qio",
+    content: "UUlP",
+    swd: true,
+  });
+  const partitions = [
+    { name: "boot", address: 0x08000000, bytes: 65536, erase_only: false },
+  ];
+  ws.recv({ type: "qio_preview", request_id: request.request_id, partitions });
+  await expect(result).resolves.toEqual(partitions);
+  expect(ws.temporaryListenerCount).toBe(0);
+});
+
+describe("SWD probe requests", () => {
+  it("correlates replies and cleans up listeners", async () => {
+    const transport = new WsTransport();
+    const result = transport.listSwdProbes("C:/SDK/python.exe");
+    const ws = latest();
+    ws.open();
+    await flush();
+    const request = ws.lastSent as { request_id: string; python: string };
+    expect(request.python).toBe("C:/SDK/python.exe");
+    ws.recv({ type: "swd_probes", request_id: "another-request", probes: [] });
+    ws.recv({
+      type: "swd_probes",
+      request_id: request.request_id,
+      probes: [{ id: "dap1", label: "DAP 1" }],
+    });
+    await expect(result).resolves.toEqual([{ id: "dap1", label: "DAP 1" }]);
+    expect(ws.listenerCount).toBe(0);
+    expect(ws.temporaryListenerCount).toBe(0);
+  });
+  it("rejects disconnections without waiting for the scan timeout", async () => {
+    const transport = new WsTransport();
+    const result = transport.listSwdProbes("");
+    const rejected = expect(result).rejects.toThrow("connection closed");
+    const ws = latest();
+    ws.open();
+    await flush();
+    ws.fireClose();
+    await rejected;
+    expect(ws.listenerCount).toBe(0);
+    expect(ws.temporaryListenerCount).toBe(0);
+  });
+});
+
 it("keeps filter updates independent of a live port across socket replacements", async () => {
   const t = new WsTransport();
   const updated = vi.fn(),

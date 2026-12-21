@@ -36,6 +36,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// List SWD probes using pyocd 0.46.0 (no target connection)
+    ListSwdProbes {
+        #[arg(long, default_value = "")]
+        python: String,
+    },
     /// Flash firmware to device
     Write {
         /// Soc name
@@ -56,6 +61,18 @@ enum Commands {
         /// Firmware BIN file
         #[arg(short = 'f', long = "file")]
         file: String,
+        /// Program a GD32H77X QIO package over SWD instead of USB DFU
+        #[arg(long)]
+        swd: bool,
+        /// Python executable containing pyocd==0.46.0
+        #[arg(long, requires = "swd", default_value = "")]
+        swd_python: String,
+        /// Approved GigaDevice GD32H77x_78x DFP 0.6.1 pack path
+        #[arg(long, requires = "swd", default_value = "")]
+        swd_pack: String,
+        /// SWD clock in Hz
+        #[arg(long, requires = "swd", default_value_t = 1_000_000)]
+        swd_frequency: u32,
     },
     /// Read flash from device
     Read {
@@ -229,6 +246,7 @@ const SUPPORTED_DEVICES: &[&str] = &[
     "t5ai",
     "t9",
     "ln882h",
+    "gd32h77x",
     "gd32vw553",
     "rtl8711daf",
     "esp32",
@@ -271,6 +289,7 @@ fn default_baud(device: &str) -> u32 {
     match device.to_ascii_lowercase().as_str() {
         "ln882h" => 115200,
         "esp32" | "esp32c3" | "esp32c6" | "esp32p4" | "esp32s3" => 460800,
+        "gd32h77x" => 115200,
         // The RAM loader is told this rate and follows the host to it; 2 Mbaud is what
         // the vendor tool uses.
         "gd32vw553" => 2000000,
@@ -282,7 +301,8 @@ fn default_baud(device: &str) -> u32 {
 }
 
 fn is_port_optional_chip(device: &str) -> bool {
-    normalize_chip_id(device).starts_with("JIELI")
+    let chip_id = normalize_chip_id(device);
+    chip_id.starts_with("JIELI") || chip_id == "GD32H77X"
 }
 
 // Must stay in sync with `defaultLogBaudRate` in
@@ -697,6 +717,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     match cli.command {
+        Commands::ListSwdProbes { python } => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&tyutool_core::list_swd_probes(&python)?)?
+            );
+        }
         Commands::ListPorts { json } => {
             let ports = list_serial_ports()?;
             if json {
@@ -728,6 +754,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Commands::Reset { port, device } => {
             let chip_id = normalize_chip_id(&device);
+            if chip_id == "GD32H77X" {
+                return Err(
+                    "GD32H77X: release BOOT and press RESET or power-cycle the board".into(),
+                );
+            }
             if chip_id.starts_with("JIELI") && (port.is_none() || port.as_deref() == Some("auto")) {
                 log::info!("[cli] reset jieli via USB");
                 tyutool_core::plugins::jieli::run_reset(None, None)
@@ -876,7 +907,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             start,
             end,
             file,
+            swd,
+            swd_python,
+            swd_pack,
+            swd_frequency,
         } => {
+            if swd && normalize_chip_id(&device) != "GD32H77X" {
+                return Err("--swd requires --device gd32h77x".into());
+            }
             let baud = baud.unwrap_or_else(|| default_baud(&device));
             let start = start.unwrap_or_else(|| default_start(&device));
             let port = match port {
@@ -901,7 +939,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             let reporter = CliReporter::new(force_plain, cli.verbose);
 
-            let job = write_job(chip_id, port, baud, start, end, file);
+            let mut job = write_job(chip_id, port, baud, start, end, file);
+            if swd {
+                job.swd = Some(tyutool_core::SwdOptions {
+                    python: swd_python,
+                    pack: swd_pack,
+                    frequency_hz: swd_frequency,
+                });
+            }
             run_job(&job, &cancel, reporter.callback())
                 .map_err(|e| -> Box<dyn std::error::Error> { e.to_string().into() })?;
         }
@@ -1325,6 +1370,42 @@ mod tests {
     }
 
     #[test]
+    fn round_trip_swd_tool_paths_and_frequency() {
+        let mut job = write_job(
+            "GD32H77X".into(),
+            "dap1".into(),
+            115200,
+            "0x0".into(),
+            "0x100".into(),
+            "factory_QIO.bin".into(),
+        );
+        job.swd = Some(tyutool_core::SwdOptions {
+            python: "C:/My SDK/python.exe".into(),
+            pack: "C:/My SDK/device.pack".into(),
+            frequency_hz: 4_000_000,
+        });
+        let command = job.to_cli_command().expect("SWD CLI command");
+        let cli = Cli::try_parse_from(tokenize_command(&command)).expect("parse SWD command");
+        match cli.command {
+            Commands::Write {
+                swd,
+                swd_python,
+                swd_pack,
+                swd_frequency,
+                port,
+                ..
+            } => {
+                assert!(swd);
+                assert_eq!(swd_python, "C:/My SDK/python.exe");
+                assert_eq!(swd_pack, "C:/My SDK/device.pack");
+                assert_eq!(swd_frequency, 4_000_000);
+                assert_eq!(port.as_deref(), Some("dap1"));
+            }
+            _ => panic!("expected SWD write command"),
+        }
+    }
+
+    #[test]
     fn round_trip_write_job() {
         let argv = [
             "tyutool",
@@ -1351,6 +1432,7 @@ mod tests {
                 start,
                 end,
                 file,
+                ..
             } => write_job(
                 normalize_chip_id(&device),
                 port.unwrap(),
@@ -1376,6 +1458,7 @@ mod tests {
                 start,
                 end,
                 file,
+                ..
             } => write_job(
                 normalize_chip_id(&device),
                 port.unwrap(),

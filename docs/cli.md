@@ -145,6 +145,102 @@ Everything humans read — the startup banner, progress, phase lines, prompts, m
 
 So `tyutool list-ports --json | jq .` and `source <(tyutool completions bash)` work with no extra flags. `usb-port-survey` and `completions` additionally suppress the banner and skip log-file setup entirely, so their stdout stays byte-clean even if a redirect merges the two streams.
 
+### GD32H77X USB DFU
+
+`write -d gd32h77x -f <QIO.bin>` programs a complete TuyaOpen QIO v1/v2 factory
+package using native USB DfuSe. The package selects a supported chip model;
+the current model definition is GD32H77EIW. Board names and partition layouts
+come from the package and can vary within the model's verified flash geometry.
+Enter ROM BOOT mode and connect USB first. Windows requires WinUSB for
+`28E9:0189`. With one matching device, omit `--port`. With multiple devices,
+pass the USB bus path, for example `--port 1-3.2`. Baud and address options do
+not affect the package's mapped write addresses.
+
+The plugin shares one DFU transport across model definitions. Model definitions
+own flash geometry and hardware repair-source facts. The platform-generated
+package owns board identity, partition layout and explicit payload selection.
+Package member hashes, canonical layout digests, identity consistency, partition
+roles, overlap and chip address bounds are checked before USB is opened.
+The operation applies the layout's validated repair-source policy, programs and
+reads back mapped ECNVM payloads when present, then CNVM, and finally explicitly
+included factory OTA metadata. DFU reports each mapped address and byte count
+separately for erase, write and readback verification, including repair-source
+blank verification. Verification reaches 100% only after the bytes match.
+Native DFU first reads each ECNVM payload range and compares complete 4 KiB
+sectors, including package padding. Matching sectors need no erase or write.
+Changed sectors already filled with `0xFF` need no erase. The tool erases
+other changed sectors before programming their nonblank blocks. For each
+operation the address identifies the first affected sector and the byte count
+sums the selected sectors, which can be noncontiguous. Empty operations are
+omitted. The final readback checks every byte, including skipped sectors.
+The initial read adds overhead when all sectors need rewriting. Set
+`TYUTOOL_GD32_DFU_FULL=1` to omit the comparison and erase all mapped payload
+sectors before programming each image. This never requests a chip erase.
+CNVM still receives a full erase and write because its ROM erase leaves
+`0x00` and factory padding containing `0xFF` must be programmed.
+The repair-source erase and blank verification are unchanged.
+Successful idle-state status responses are reused for the next download command,
+avoiding redundant ABORT/status exchanges between erased pages. Uploads and
+failed requests invalidate that state. For GD32H77EIW with a 2048-byte DFU
+transfer size, an initial download BUSY response advertising 60 or 80 ms
+triggers one immediate GETSTATUS before the advertised interval expires.
+The host still requires download-idle before sending the next command.
+Further BUSY responses use the device's requested delay. Set
+`TYUTOOL_GD32_DFU_POLL=standard` before starting tyutool to honor the first
+delay too, for example if another ROM revision stalls during flashing.
+Neither mode adds a minimum sleep or reuses a previous state's timeout
+after ABORT/CLRSTATUS. Cancellation
+or failure stops the operation. Retry with the same complete package to
+restore a complete factory image. Release BOOT and externally reset or
+power-cycle after successful verification. Independent `read` and `erase`
+operations are unavailable for this package-flashing backend. `reset -d gd32h77x`
+prints the physical reset instructions.
+
+For DFU performance troubleshooting, developer logs include one
+`[gd32h77x DFU timing]` record per erase, write and read operation, also on
+failure or cancellation. Records separate USB-call time (including a status-query
+subtotal), request counts, requested versus actual host sleep, and remaining host
+overhead. They contain addresses and timing metadata, not firmware contents.
+Use CLI `--verbose` or export the GUI diagnostic log when comparing timings.
+
+For SWD, use `write -d gd32h77x --swd -f <QIO.bin>`. The adapter uses the same
+package checks and the platform-validated pyOCD 0.46.0 / GigaDevice
+GD32H77x_78x DFP 0.6.1 workflow. Install `pyocd==0.46.0` into a Python environment
+and provide its executable with `--swd-python <python>` (or `TYUTOOL_SWD_PYTHON`;
+otherwise `python`). Provide the local approved `.pack` with `--swd-pack <pack>`
+or `GD32H77X_DFP_PACK`. The pack is checked against the code-pinned SHA-256 before
+target access; no vendor algorithm is embedded or downloaded automatically.
+
+`list-swd-probes --python <python>` lists probe IDs without connecting to a
+target. `--port <full-probe-id>` selects one exact ID. With `--port auto` or no
+port, exactly one probe must be connected. `--swd-frequency <Hz>` defaults to
+1000000; supported values are 1000–50000000, subject to the probe and wiring.
+Connect SWDIO, SWCLK, GND and the probe's target voltage reference, and power
+the board. USB DFU boot mode is not required for SWD.
+
+SWD uses 64 KiB erase sectors, including ECNVM. Payloads are padded with `0xFF`
+and rejected before target access if sector padding would cross partition bounds
+or the hardware repair source. The adapter disables automatic unlock, preserves
+the platform's repair-source preparation, and verifies every padded transfer by
+readback before proceeding. For each image the adapter compares flash in 64 KiB
+blocks and skips programming only if the entire padded image matches. On the first
+difference it rewrites and verifies that image in the same connection. Set
+`TYUTOOL_GD32_SWD_FULL=1` to force rewriting all images. The repair source is
+always prepared and verified. Select application boot mode before flashing. Only
+after all readbacks pass, the adapter sends a SWD `reset sysresetreq` command
+and reports its result. BOOT pins still determine which firmware starts. A reset
+failure is reported separately from the successful firmware verification and
+requires a manual reset. Failure or cancellation before verification completes
+does not trigger the final reset and may leave the target halted.
+Cancellation stops the current pyOCD process and subsequent stages;
+retry the complete package after an interrupted operation. Each combined pyOCD
+transfer has a five-minute timeout. Progress identifies each transfer's operation,
+address and byte count. Erase/program percentages come from pyOCD's callbacks;
+readback is read in 64 KiB blocks and reports completed bytes. The progress
+adapter preserves pyOCD's original flash initialization and cleanup. Terminal
+100% is reported only after the command succeeds and readback bytes match.
+SWD is currently available only for GD32H77X complete-package `write` operations.
+
 ### RAM loader downloads (LN882H, GD32VW553 and RTL8711DAF only)
 
 Those three chips cannot be flashed by their own mask ROM: tyutool has to upload a vendor
@@ -770,6 +866,7 @@ tyutool usb-port-survey | jq '.[] | select(.wouldListInTyutool == false)'
 | `t9` | T9 | 921600 | **460800** | 8 MiB (`0x800000`) |
 | `ln882h` | LN882H | 115200 | 115200 | 2 MiB (`0x200000`) |
 | `gd32vw553` | GD32VW553 | 2000000 | 115200 | 4 MiB (`0x400000`) |
+| `gd32h77x` | GD32H77EIW USB DFU | USB (baud ignored) | 115200 | QIO CNVM+ECNVM layout |
 | `rtl8711daf` | RTL8711DAF | 1500000 | **1500000** | 4 MiB (`0x400000`) |
 | `esp32` | ESP32 | 460800 | 115200 | 4 MiB (`0x400000`) |
 | `esp32c3` | ESP32-C3 | 460800 | 115200 | 4 MiB (`0x400000`) |

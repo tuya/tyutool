@@ -107,7 +107,11 @@ impl Inner {
                     .map(|b| format!("  {}", format_file_size(b)))
                     .unwrap_or_default();
                 eprintln!("  File   {}{}", firmware_path, size_str);
-                eprintln!("  Range  {} {} {}", range_start, sep, range_end);
+                if device == "GD32H77X" {
+                    eprintln!("  Layout  QIO package partition map");
+                } else {
+                    eprintln!("  Range  {} {} {}", range_start, sep, range_end);
+                }
             }
             JobDetails::Read {
                 output_path,
@@ -310,6 +314,11 @@ impl Inner {
 
 pub(crate) fn phase_label(phase: &FlashPhase) -> String {
     match phase {
+        FlashPhase::Transfer {
+            operation,
+            address,
+            bytes,
+        } => format!("{operation:?} 0x{address:08X} ({bytes} bytes)"),
         FlashPhase::Handshake => "Handshake".into(),
         FlashPhase::ReadFlashId => "Flash ID".into(),
         FlashPhase::Unprotect => "Unprotect".into(),
@@ -360,7 +369,11 @@ fn milestone_text(m: &FlashMilestone) -> String {
 pub(crate) fn is_percent_phase(phase: &FlashPhase) -> bool {
     matches!(
         phase,
-        FlashPhase::Write | FlashPhase::Erase | FlashPhase::Read | FlashPhase::Verify
+        FlashPhase::Write
+            | FlashPhase::Erase
+            | FlashPhase::Read
+            | FlashPhase::Verify
+            | FlashPhase::Transfer { .. }
     )
 }
 

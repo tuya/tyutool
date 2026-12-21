@@ -818,6 +818,44 @@ describe("flash store", () => {
   // ── startOperation input validation ────────────────────────────
 
   describe("startOperation validation", () => {
+    it("sends SWD tool settings and probe ID only for GD32H77X flashing", async () => {
+      const store = useFlashStore();
+      store.selectedChipId = "gd32h77x";
+      await nextTick();
+      store.flashBackend = "swd";
+      store.swdPython = "C:/SDK/python.exe";
+      store.swdPack = "C:/SDK/device.pack";
+      store.swdProbeId = "dap1";
+      store.addSegment();
+      setFirmware(store, "factory_QIO.bin");
+      // Hidden raw addresses and extra rows from another chip are not QIO inputs.
+      store.flashSegments[0].startAddr = "0x08000000";
+      expect(store.flashPlan.errors).toEqual([]);
+      await store.startOperation("flash");
+      const summary = store.logLines.join("\n");
+      expect(summary).toContain(i18n.global.t("flash.log.packageLayout"));
+      expect(summary).toContain(
+        i18n.global.t("flash.log.swdFrequency", { hz: "1,000,000" }),
+      );
+      expect(summary).not.toContain(
+        i18n.global.t("flash.log.baud", { n: "115200" }),
+      );
+      expect(wsTransport.runJob).toHaveBeenCalledWith(
+        expect.objectContaining({
+          port: "dap1",
+          segments: [
+            expect.objectContaining({ firmwarePath: "factory_QIO.bin" }),
+          ],
+          swd: {
+            python: "C:/SDK/python.exe",
+            pack: "C:/SDK/device.pack",
+            frequencyHz: 1_000_000,
+          },
+        }),
+        expect.anything(),
+        expect.anything(),
+      );
+    });
     it("rejects flash without firmware path", async () => {
       const store = useFlashStore();
       store.selectedSerialPort = "/dev/ttyUSB0";

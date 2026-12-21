@@ -21,8 +21,9 @@ describe("CHIP_MANIFEST", () => {
       expect(m.defaultBaudRate).toBeGreaterThan(0);
       expect(m.flashSize).toMatch(/^0x[0-9a-fA-F]+$/);
       expect(m.eraseRequires4KAlignment).toBe(true);
-      // Every chip must have at least one erase preset
-      expect(Object.keys(m.erasePresets).length).toBeGreaterThan(0);
+      // GD32H77X uses complete packages and exposes no standalone erase presets.
+      if (id !== "gd32h77x")
+        expect(Object.keys(m.erasePresets).length).toBeGreaterThan(0);
     }
   });
 

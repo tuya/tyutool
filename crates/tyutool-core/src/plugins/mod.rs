@@ -7,6 +7,8 @@ pub mod esp32c6;
 pub mod esp32p4;
 pub mod esp32s3;
 pub mod gd32;
+#[cfg(feature = "gd32h77x")]
+pub mod gd32h77x;
 pub mod jieli;
 pub mod ln882h;
 #[cfg(feature = "mock-chip")]
