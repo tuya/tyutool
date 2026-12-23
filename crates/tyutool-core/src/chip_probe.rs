@@ -5,9 +5,8 @@
 //!    Storage (SCSI BOT) device first.
 //! 2. If a serial port is specified, verify it is free via
 //!    [`crate::serial::check_port_available`] before touching DTR/RTS.
-//! 3. Try bounded ESP BootROM detection, then bounded Beken `LinkCheck` +
-//!    `ReadReg(ChipID)` detection, then fall back to passive USB VID narrowing
-//!    (e.g. Espressif native USB `0x303A`).
+//! 3. Prefer Beken on the CH342 A interface, otherwise try ESP first.
+//!    Use the ROM response, never the USB bridge, to classify the chip.
 
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -18,7 +17,7 @@ use espflash::target::Chip;
 use serde::{Deserialize, Serialize};
 use serialport::UsbPortInfo;
 
-use crate::plugins::beken::{command, frame, transport as beken_transport};
+use crate::plugins::beken::{command, flash_table, frame, ops, transport as beken_transport};
 use crate::plugins::jieli::scsi::probe_jieli_chip_fast;
 use crate::serial::{check_port_available, list_serial_ports};
 
@@ -58,6 +57,10 @@ pub struct ChipProbeResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chip_id: Option<String>,
     pub candidates: Vec<String>,
+    // When present, this measured capacity in MiB favors the first candidate.
+    // It never establishes a unique board model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flash_hint_mib: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub method: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -70,6 +73,7 @@ impl ChipProbeResult {
             status: ChipProbeStatus::Detected,
             chip_id: Some(chip_id.into()),
             candidates: Vec::new(),
+            flash_hint_mib: None,
             method: Some(method.to_string()),
             detail,
         }
@@ -80,6 +84,7 @@ impl ChipProbeResult {
             status: ChipProbeStatus::Narrowed,
             chip_id: None,
             candidates: candidates.iter().map(|s| (*s).to_string()).collect(),
+            flash_hint_mib: None,
             method: Some(method.to_string()),
             detail,
         }
@@ -90,6 +95,7 @@ impl ChipProbeResult {
             status: ChipProbeStatus::NotFound,
             chip_id: None,
             candidates: Vec::new(),
+            flash_hint_mib: None,
             method: None,
             detail,
         }
@@ -100,6 +106,7 @@ impl ChipProbeResult {
             status: ChipProbeStatus::PortBusy,
             chip_id: None,
             candidates: Vec::new(),
+            flash_hint_mib: None,
             method: None,
             detail: Some(detail),
         }
@@ -228,6 +235,58 @@ fn probe_beken_uart(port_name: &str, deadline: Instant) -> Option<ChipProbeResul
         return None;
     }
 
+    Some(finish_beken_probe(&mut transport, deadline))
+}
+
+// Buffered LinkCheck replies can arrive after the handshake. Only accept
+// a response matching this command within the original per-request budget.
+fn probe_reply<T: beken_transport::IoTransport>(
+    transport: &mut beken_transport::Transport<'_, T>,
+    deadline: Instant,
+    tx: &[u8],
+    matches: impl Fn(&frame::RxFrame) -> bool,
+) -> Option<frame::RxFrame> {
+    let end = deadline.min(Instant::now() + Duration::from_millis(300));
+    if Instant::now() >= end {
+        return None;
+    }
+    transport.send_raw(tx).ok()?;
+    loop {
+        let remaining = end.saturating_duration_since(Instant::now()).as_millis() as u64;
+        if remaining == 0 {
+            return None;
+        }
+        let rx = transport.recv_frame(remaining).ok()?;
+        if matches(&rx) {
+            return Some(rx);
+        }
+    }
+}
+
+fn probe_flash_hint<T: beken_transport::IoTransport>(
+    transport: &mut beken_transport::Transport<'_, T>,
+    deadline: Instant,
+) -> Option<u32> {
+    let tx = frame::encode_extended(
+        command::CMD_FLASH_GET_MID,
+        &command::build::flash_get_mid_ext(0x9f),
+    );
+    let rx = probe_reply(transport, deadline, &tx, |rx| {
+        rx.extended && rx.cmd == command::CMD_FLASH_GET_MID && rx.status == 0 && rx.data.len() == 4
+    })?;
+    let mid = command::parse::flash_mid_from_extended(&rx.data).ok()?;
+    // Never infer a model from the driver's fallback for an unknown JEDEC ID.
+    match flash_table::lookup(mid)?.total_size {
+        0x0040_0000 => Some(4),
+        0x0080_0000 => Some(8),
+        _ => None,
+    }
+}
+
+fn finish_beken_probe<T: beken_transport::IoTransport>(
+    transport: &mut beken_transport::Transport<'_, T>,
+    deadline: Instant,
+) -> ChipProbeResult {
     const CHIP_ID_REGS: &[u32] = &[0x4401_0004, 0x0080_0000, 0x3401_0004];
     let mut detected_id = None;
     for &reg_addr in CHIP_ID_REGS {
@@ -236,30 +295,43 @@ fn probe_beken_uart(port_name: &str, deadline: Instant) -> Option<ChipProbeResul
         }
         let payload = command::build::read_reg(reg_addr);
         let tx = frame::encode_standard(command::CMD_READ_REG, &payload);
-        if transport.send_raw(&tx).is_ok() {
-            if let Ok(rx) = transport.recv_frame(300) {
-                if let Ok(val) = command::parse::chip_id_from_read_reg(&rx.data) {
-                    if val != 0 && val != u32::MAX {
-                        detected_id = Some(val);
-                        break;
-                    }
+        let addr = reg_addr.to_le_bytes();
+        if let Some(rx) = probe_reply(transport, deadline, &tx, |rx| {
+            !rx.extended
+                && rx.cmd == command::CMD_READ_REG
+                && rx.status == addr[0]
+                && rx.data.len() == 7
+                && rx.data.starts_with(&addr[1..])
+        }) {
+            if let Ok(val) = command::parse::chip_id_from_read_reg(&rx.data) {
+                if val != 0 && val != u32::MAX {
+                    detected_id = Some(val);
+                    break;
                 }
             }
         }
     }
 
-    // Best-effort reboot out of download mode so the board resumes normal operation.
-    let reboot_tx = frame::encode_standard(command::CMD_RESET, &command::build::bk_reg_do_reboot());
-    let _ = transport.send_raw(&reboot_tx);
-
-    Some(match detected_id {
+    let mut result = match detected_id {
         Some(val) => classify_beken_chip_id(val),
         None => ChipProbeResult::narrowed(
             &["t5ai", "t3", "t2", "t1", "bk7231n", "t9"],
             "beken-rom",
             None,
         ),
-    })
+    };
+    if detected_id.is_some_and(|id| id >> 16 == 0x7236) {
+        result.flash_hint_mib = probe_flash_hint(transport, deadline);
+        if result.flash_hint_mib == Some(4) {
+            result.candidates.swap(0, 1);
+        }
+    }
+
+    // The register reset used during handshake leaves T5AI in ROM. Use
+    // the flash driver's boot-from-flash sequence even after a read timeout.
+    let _ = ops::reboot(transport);
+
+    result
 }
 
 /// On-demand, user-initiated chip detection. Safe to run on a blocking worker
@@ -320,11 +392,22 @@ fn probe_target(port: Option<&str>, deadline: Instant) -> ChipProbeResult {
     if Instant::now() >= deadline {
         return ChipProbeResult::not_found(None);
     }
+    // The ESP connection routine pulses reset repeatedly on non-ESP boards.
+    // CH342 is a generic bridge, so retain ESP fallback if LinkCheck fails.
+    let beken_first = (usb_info.vid, usb_info.pid, usb_info.interface) == (0x1a86, 0x55d2, Some(0));
+    if beken_first {
+        if let Some(res) = probe_beken_uart(port_name, deadline) {
+            return res;
+        }
+        if Instant::now() >= deadline {
+            return ChipProbeResult::not_found(None);
+        }
+    }
     if let Some(res) = probe_esp_uart(port_name, &usb_info) {
         return res;
     }
 
-    if !is_espressif_usb && Instant::now() < deadline {
+    if !beken_first && !is_espressif_usb && Instant::now() < deadline {
         if let Some(res) = probe_beken_uart(port_name, deadline) {
             return res;
         }
@@ -344,6 +427,73 @@ fn probe_target(port: Option<&str>, deadline: Instant) -> ChipProbeResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flash_mid_only_ranks_shared_beken_candidates() {
+        // JEDEC replies captured from T3 and T5AI sharing 0x72360101.
+        for (mid, expected, hint) in [
+            ([0xc8, 0x65, 0x16], ["t3", "t5ai"], Some(4)),
+            ([0xc8, 0x65, 0x17], ["t5ai", "t3"], Some(8)),
+            ([0xc8, 0x40, 0x18], ["t5ai", "t3"], None),
+            ([0xff, 0xff, 0x16], ["t5ai", "t3"], None),
+        ] {
+            let mut io = beken_transport::mock::MockIo::new();
+            // Ignore late LinkCheck responses and replies to other registers.
+            io.add_response(vec![4, 14, 5, 1, 224, 252, 1, 0]);
+            io.add_response(vec![4, 14, 12, 1, 224, 252, 3, 0, 0, 1, 68, 0, 0, 49, 114]);
+            io.add_response(vec![4, 14, 12, 1, 224, 252, 3, 4, 0, 1, 68, 1, 1, 54, 114]);
+            let mut response = vec![4, 14, 255, 1, 224, 252, 244, 6, 0, 14, 0, 0];
+            response.extend(mid);
+            io.add_response(response);
+            let cancel = AtomicBool::new(false);
+            let mut transport =
+                beken_transport::Transport::new(io, "mock", 115_200, &cancel, &|_| {});
+            let result =
+                finish_beken_probe(&mut transport, Instant::now() + Duration::from_secs(1));
+            assert_eq!(result.status, ChipProbeStatus::Narrowed);
+            assert!(result.chip_id.is_none());
+            assert_eq!(result.candidates, expected);
+            let json = serde_json::to_value(&result).expect("serialize probe");
+            assert_eq!(json.get("flashHintMib").and_then(|v| v.as_u64()), hint);
+            assert_eq!(
+                transport.io.sent[1],
+                frame::encode_extended(
+                    command::CMD_FLASH_GET_MID,
+                    &command::build::flash_get_mid_ext(0x9f)
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn linked_beken_always_exits_rom_even_on_expiry() {
+        for expired in [false, true] {
+            let mut io = beken_transport::mock::MockIo::new();
+            io.add_response(vec![
+                0x04, 0x0e, 0x0c, 0x01, 0xe0, 0xfc, 0x03, 0x04, 0x00, 0x01, 0x44, 0x01, 0x01, 0x36,
+                0x72,
+            ]);
+            let cancel = AtomicBool::new(false);
+            let mut transport =
+                beken_transport::Transport::new(io, "mock", 115_200, &cancel, &|_| {});
+            let deadline = if expired {
+                Instant::now()
+            } else {
+                Instant::now() + Duration::from_secs(1)
+            };
+            let result = finish_beken_probe(&mut transport, deadline);
+            if !expired {
+                assert_eq!(result.candidates, ["t5ai", "t3"]);
+            }
+            let sent = &transport.io.sent;
+            assert_eq!(sent.len(), if expired { 3 } else { 5 });
+            assert_eq!(result.flash_hint_mib, None);
+            assert_eq!(
+                sent[sent.len() - 3..],
+                vec![vec![0x01, 0xe0, 0xfc, 0x02, 0x0e, 0xa5]; 3]
+            );
+        }
+    }
 
     #[test]
     fn expired_probe_never_starts_uart_or_usb_detection() {

@@ -37,6 +37,7 @@ vi.mock("vue-i18n", () => ({
         "chipPicker.probeConfirmed": `Confirmed ${params?.chip ?? ""}`,
         "chipPicker.probePortBusy": "Port busy",
         "chipPicker.probePortBusyDetail": `Busy (${params?.holder ?? ""})`,
+        "chipPicker.probeFlashHint": `${params?.size} MiB suggests ${params?.chip}`,
         "chipPicker.probeNarrowed": "Possible matches:",
         "chipPicker.probeNotFound": "No chip detected",
         "chipPicker.firmwareDetected": `Firmware matches ${params?.chip ?? ""}`,
@@ -218,6 +219,43 @@ describe("TyChipPicker", () => {
       mounted.unmount();
     }
   });
+
+  it.each([
+    [4, "t3", "t5ai", "T3"],
+    [8, "t5ai", "t3", "T5AI"],
+  ] as const)(
+    "suggests a chip for %i MiB but lets the user choose either",
+    async (size, first, second, label) => {
+      const m = mountPicker({
+        modelValue: "t1",
+        detectable: true,
+        probePort: "COM4",
+      });
+      try {
+        probeChipMock.mockResolvedValueOnce({
+          status: "narrowed",
+          candidates: [first, second],
+          flashHintMib: size,
+          method: "beken-rom",
+        });
+        m.host.querySelector("button")!.click();
+        await flush();
+        document
+          .querySelector<HTMLButtonElement>(".ty-chip-detect-btn")!
+          .click();
+        await flush();
+        const banner = document.querySelector(".ty-chip-context-banner")!;
+        expect(banner.textContent).toContain(`${size} MiB suggests ${label}`);
+        expect(m.modelValue.value).toBe("t1");
+        const choices = banner.querySelectorAll<HTMLButtonElement>("button");
+        expect(choices[0].textContent?.trim()).toBe(label);
+        choices[1].click();
+        expect(m.modelValue.value).toBe(second);
+      } finally {
+        m.unmount();
+      }
+    },
+  );
 
   it("handles opt-in Detect results (Detected, Narrowed, NotFound) and suggestion switch", async () => {
     const mounted = mountPicker({

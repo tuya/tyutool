@@ -53,7 +53,7 @@
       <ul>
         <li><strong>串口（Serial port）</strong>：下拉列出系统当前可用的串口；每次打开下拉时会<strong>重新扫描</strong>串口列表，避免插拔后列表过期。</li>
         <li><strong>波特率（Baud）</strong>：提供常用档位 <code>115200</code> / <code>460800</code> / <code>921600</code> / <code>1000000</code> / <code>1500000</code> / <code>2000000</code>，以及 <strong>custom</strong>（自定义，范围 300–4,000,000）。在 Authorize（授权）标签下，这里设置的是<strong>授权波特率</strong>而非烧录波特率。</li>
-        <li><strong>芯片选择器（Chip selector）</strong>：支持按芯片名、原厂代号（如 <code>BK7258</code>）、模组丝印（如 <code>T3-U</code>、<code>CB3S</code>）或厂商搜索，按系列分组并置顶最近使用的 3 款芯片；可按需点击<strong>探测</strong>主动识别已连接设备，选入 ESP32 或杰理固件后支持一键切换目标芯片。在 Authorize 标签下会额外多出一个 <code>other</code>（仅授权）选项。</li>
+        <li><strong>芯片选择器（Chip selector）</strong>：支持按芯片名、原厂代号（如 <code>BK7258</code>）、模组丝印（如 <code>T3-U</code>、<code>CB3S</code>）或厂商搜索，按系列分组并置顶最近使用的 3 款芯片；可按需点击<strong>探测</strong>主动识别已连接设备，选入 ESP32 或杰理固件后支持一键切换目标芯片。在 Authorize 标签下会额外多出一个 <code>other</code>（仅授权）选项。T3 和 T5AI 可能返回相同的芯片 ID。探测到 4 MiB Flash 时优先推荐 T3，8 MiB 时优先推荐 T5AI。容量仅供参考，请按实际型号选择。</li>
         <li><strong>状态点</strong>：用颜色指示当前串口连接状态（已连接 / 未连接 / 占用中）。</li>
       </ul>
       <div class="callout note">

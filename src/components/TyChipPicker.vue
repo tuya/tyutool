@@ -519,7 +519,13 @@ onBeforeUnmount(() => {
               "
             >
               <span class="ty-chip-banner-label">{{
-                t("chipPicker.probeNarrowed")
+                probeResult.flashHintMib &&
+                probeCandidateItems[0]?.value === probeResult.candidates[0]
+                  ? t("chipPicker.probeFlashHint", {
+                      size: probeResult.flashHintMib,
+                      chip: probeCandidateItems[0].label,
+                    })
+                  : t("chipPicker.probeNarrowed")
               }}</span>
               <div class="ty-chip-pill-row">
                 <button
