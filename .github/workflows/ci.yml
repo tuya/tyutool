@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [master, refactor/v3]
+    branches: [master]
   workflow_dispatch:
 
 concurrency:

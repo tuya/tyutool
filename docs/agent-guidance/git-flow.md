@@ -4,10 +4,10 @@ Use the [branch rules in AGENTS.md](../../AGENTS.md#working-in-this-repository) 
 
 ## Feature work
 
-1. Sync the development base and create a personal branch named `<initials>/<description>` with a kebab-case description.
+1. Sync `master` and create a personal branch named `<initials>/<description>` with a kebab-case description.
 2. Stage only the files for the change, using `git add -p` when a file contains unrelated hunks.
-3. Rebase a personal branch on `origin/refactor/v3` when it needs to catch up. Follow the [repository checks](../../AGENTS.md#commands-and-checks) for the affected code.
-4. Push the personal branch and open a PR against the development base.
+3. Rebase a personal branch on `origin/master` when it needs to catch up. Follow the [repository checks](../../AGENTS.md#commands-and-checks) for the affected code.
+4. Push the personal branch and open a PR against `master`.
 
 Use `<type>(<scope>): <message>` for commits, up to 72 characters. Typical types are `feat`, `fix`, `chore`, `docs`, `refactor`, `style`, `ci`, and `build`. Common scopes include `cli`, `firmware-flash`, `serial-debug`, `gui`, `auth`, `ci`, and `release`.
 
@@ -24,4 +24,4 @@ Follow the [shared release workflow](release.md) for version preparation, tag cr
 
 ## v2 hotfixes
 
-Use a `hotfix/<description>` branch and the [branch rules](../../AGENTS.md#working-in-this-repository). Follow the Python checkout's own `AGENTS.md` and `tools/develop.md`. On that branch, `tools/check_tag.py` validates the release tag against `TYUTOOL_VERSION` in `tyutool/util/util.py`. Prepare the version in the hotfix PR and tag the merged commit when the release is authorized.
+Create `hotfix/<description>` from `release/v2` and open the PR against `release/v2`. Follow the Python checkout's own `AGENTS.md` and `tools/develop.md`. On that branch, `tools/check_tag.py` validates the release tag against `TYUTOOL_VERSION` in `tyutool/util/util.py`. Prepare the version in the hotfix PR and tag the merged commit when the release is authorized.

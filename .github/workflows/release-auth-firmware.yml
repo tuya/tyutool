@@ -103,7 +103,7 @@ jobs:
           GITEE_USER: ${{ secrets.GITEE_USER }}
           GITEE_REPO: ${{ secrets.GITEE_REPO }}
           TAG: auth-firmware
-          GITEE_TARGET_COMMITISH: refactor/v3
+          GITEE_TARGET_COMMITISH: master
           RELEASE_NAME: 默认授权固件 (auth-firmware)
           RELEASE_BODY: batch-flash-auth 默认授权固件。资产由 release-auth-firmware workflow 自动维护。
         run: |

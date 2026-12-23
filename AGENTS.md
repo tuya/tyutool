@@ -6,7 +6,7 @@ tyutool is a firmware tool for Tuya-class IoT devices with a Tauri 2 + Vue 3 des
 
 - State assumptions that affect the outcome and clarify material ambiguity. For multi-step work, state the intended checks. Reproduce bugs before fixing them and verify behavior after the change.
 - Keep changes focused on the request, use the existing patterns, and remove only unused code introduced by your changes. Preserve unrelated work.
-- Base feature branches (`<initials>/<description>`) and PRs on `refactor/v3`. Base hotfix branches (`hotfix/<description>`) and PRs on `master`. Use PRs for normal changes. The sole direct-commit exception is the authorized `pnpm run release` workflow on `refactor/v3`, limited to version files, `Cargo.lock`, and `CHANGELOG.md`.
+- Use `master` as the default branch for v3 development, PRs, and releases. Name feature branches `<initials>/<description>`. For Python v2 hotfixes, branch from `release/v2` as `hotfix/<description>` and target `release/v2` in the PR. Use PRs for normal changes. The sole direct-commit exception is the authorized `pnpm run release` workflow on `master`, limited to version files, `Cargo.lock`, and `CHANGELOG.md`.
 - Update [docs/cli.md](docs/cli.md) in the same change whenever a CLI command, flag, default, or behavior changes. The bilingual usage guide uses this file as its source.
 - For read-only delegation, give the agent an explicit command allowlist (for example, `git show`, `git log`, `git diff`, `rg`, or `cat`). Forbid `git checkout`, `git restore`, `git reset`, `git stash`, and `git clean`, including temporary switches in the shared working tree.
 

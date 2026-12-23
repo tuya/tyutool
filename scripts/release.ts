@@ -11,11 +11,10 @@ import {
   parseSection,
   validateCuratedSection,
 } from './lib/changelog.js';
-import { evaluatePreEditChecks, type PreflightState } from './lib/preflight.js';
+import { evaluatePreEditChecks, RELEASE_BRANCH, type PreflightState } from './lib/preflight.js';
 import { getRepoRoot } from './lib/repo-root.js';
 import { VERSION_FILES } from './lib/version-files.mjs';
 
-const EXPECTED_BRANCH = 'refactor/v3';
 const ROOT = getRepoRoot(import.meta.url);
 process.chdir(ROOT);
 
@@ -48,7 +47,7 @@ function fail(errs: string[]): never {
 
 // ── Gather git/gh state ──────────────────────────────────────────────────────
 console.log(`==> 准备发布 ${tag}`);
-step('git', ['fetch', 'origin', EXPECTED_BRANCH, '--tags']);
+step('git', ['fetch', 'origin', RELEASE_BRANCH, '--tags']);
 
 const branch = cap('git', ['rev-parse', '--abbrev-ref', 'HEAD']);
 const isClean = cap('git', ['status', '--porcelain']) === '';
@@ -56,7 +55,7 @@ const head = cap('git', ['rev-parse', 'HEAD']);
 
 let ahead = 0;
 let behind = 0;
-const counts = tryCap('git', ['rev-list', '--left-right', '--count', `origin/${EXPECTED_BRANCH}...HEAD`]);
+const counts = tryCap('git', ['rev-list', '--left-right', '--count', `origin/${RELEASE_BRANCH}...HEAD`]);
 if (counts) {
   const [b, a] = counts.split(/\s+/).map((n) => Number.parseInt(n, 10));
   behind = Number.isFinite(b) ? b : 0;
@@ -73,7 +72,7 @@ const ciJson = tryCap('gh', [
   'run',
   'list',
   '--branch',
-  EXPECTED_BRANCH,
+  RELEASE_BRANCH,
   '--workflow',
   'CI',
   '--json',
@@ -93,7 +92,6 @@ if (ciJson) {
 const state: PreflightState = {
   version,
   branch,
-  expectedBranch: EXPECTED_BRANCH,
   isClean,
   ahead,
   behind,
@@ -161,7 +159,7 @@ step('cargo', ['update', '--workspace']);
 step('git', ['add', ...VERSION_FILES.map((f) => f.path), 'Cargo.lock', 'CHANGELOG.md']);
 step('git', ['commit', '-m', `chore(release): ${tag}`]);
 step('git', ['tag', tag]);
-step('git', ['push', 'origin', EXPECTED_BRANCH]);
+step('git', ['push', 'origin', RELEASE_BRANCH]);
 step('git', ['push', 'origin', tag]);
 
 console.log(`\n✓ 已发布 ${tag}。CI 将构建并在校验通过后自动转正式 Release。`);

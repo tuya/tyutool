@@ -105,7 +105,7 @@ run_publish() {
     GITEE_TOKEN='test-token' \
     GITEE_REPO='owner/repo' \
     TAG='asset-tag' \
-    GITEE_TARGET_COMMITISH='refactor/v3' \
+    GITEE_TARGET_COMMITISH='master' \
     MOCK_STATE="$1" \
     MOCK_SCENARIO="${2:-normal}" \
     bash "$SCRIPT" "${@:3}"
@@ -135,7 +135,7 @@ test_prune_removes_unlisted_attachments() {
   local state="${TEST_ROOT}/prune.json"
   printf '[{"id":1,"name":"keep.bin"},{"id":2,"name":"remove.bin"}]' > "$state"
   PATH="${MOCK_BIN}:$PATH" GITEE_TOKEN=test-token GITEE_REPO=owner/repo TAG=asset-tag \
-    GITEE_TARGET_COMMITISH=refactor/v3 PRUNE_UNLISTED=true MOCK_STATE="$state" \
+    GITEE_TARGET_COMMITISH=master PRUNE_UNLISTED=true MOCK_STATE="$state" \
     bash "$SCRIPT" "${TEST_ROOT}/keep.bin" 2>/dev/null
   [[ "$(jq --arg n remove.bin '[.[] | select(.name == $n)] | length' "$state")" == 0 ]]
 }
@@ -170,7 +170,7 @@ test_create_when_missing_release_is_null_200() {
   local state="${TEST_ROOT}/create-null-200.json"
   printf '[]' > "$state"
   PATH="${MOCK_BIN}:$PATH" GITEE_TOKEN=test-token GITEE_REPO=owner/repo TAG=asset-tag \
-    GITEE_TARGET_COMMITISH=refactor/v3 MOCK_STATE="$state" MOCK_SCENARIO=create-null-200 \
+    GITEE_TARGET_COMMITISH=master MOCK_STATE="$state" MOCK_SCENARIO=create-null-200 \
     bash "$SCRIPT" "${TEST_ROOT}/a.bin" >/dev/null
   [[ "$(jq --arg n a.bin '[.[] | select(.name == $n)] | length' "$state")" == 1 ]]
 }
