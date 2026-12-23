@@ -40,6 +40,7 @@ test("chip picker searches by module silkscreen, tracks recent chips, handles De
           socket.send(
             JSON.stringify({
               type: "probe_chip_result",
+              request_id: req.request_id,
               result: probeReply,
             }),
           );

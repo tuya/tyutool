@@ -322,15 +322,30 @@ export function usbChipCandidates(
   return [];
 }
 
+let nextProbeId = 0;
+
 /** Explicit, opt-in hardware chip probe triggered only by the user's Detect button. */
 export async function probeChipTarget(
   port: string | null | undefined,
 ): Promise<ChipProbeResult> {
-  const target = port?.trim() && port !== "auto" ? port.trim() : null;
+  const name = port?.trim();
+  const target = name && name !== "auto" ? name : null;
+  const manager = usePortManagerStore();
+  const id = `chip-probe-${++nextProbeId}`;
+  let unplugged = false;
   if (target) {
-    const portManager = usePortManagerStore();
-    const holder = portManager.currentOwner(target);
-    if (holder) {
+    const holder = manager.currentOwner(target);
+    if (
+      holder ||
+      (await manager.acquire({
+        id,
+        port: target,
+        onReleaseRequest: async () => false,
+        onReleased: () => {
+          unplugged = true;
+        },
+      })) !== "ok"
+    ) {
       return {
         status: "portBusy",
         chipId: null,
@@ -340,10 +355,21 @@ export async function probeChipTarget(
       };
     }
   }
-
-  if (isTauriRuntime()) {
-    const { invoke } = await import("@tauri-apps/api/core");
-    return invoke<ChipProbeResult>("probe_chip_cmd", { port: target });
+  const stale: ChipProbeResult = { status: "notFound", candidates: [] };
+  try {
+    let result: ChipProbeResult;
+    if (isTauriRuntime()) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      if (unplugged) return stale;
+      result = await invoke<ChipProbeResult>("probe_chip_cmd", {
+        port: target,
+      });
+    } else {
+      if (unplugged) return stale;
+      result = await wsTransport.probeChip(target);
+    }
+    return unplugged ? stale : result;
+  } finally {
+    if (target) manager.release(target, id);
   }
-  return wsTransport.probeChip(target);
 }

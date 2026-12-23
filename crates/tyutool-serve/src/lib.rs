@@ -52,6 +52,7 @@ pub enum ClientMessage {
         request_id: String,
     },
     ProbeChip {
+        request_id: Option<String>,
         #[serde(default)]
         port: Option<String>,
     },
@@ -136,6 +137,7 @@ pub enum ServerMessage {
         ports: Vec<SerialPortEntry>,
     },
     ProbeChipResult {
+        request_id: Option<String>,
         result: ChipProbeResult,
     },
     DeviceResetResult {
@@ -540,27 +542,22 @@ async fn handle_connection_in(
                 let ports = list_serial_ports().unwrap_or_default();
                 let _ = sink_tx.send(ServerMessage::Ports { ports });
             }
-            ClientMessage::ProbeChip { port } => {
-                let join = tokio::task::spawn_blocking(move || probe_chip(port.as_deref()));
-                let outcome = tokio::time::timeout(Duration::from_secs(10), join).await;
-                let result = match outcome {
-                    Ok(Ok(res)) => res,
-                    Ok(Err(join_e)) => ChipProbeResult {
-                        status: ChipProbeStatus::NotFound,
-                        chip_id: None,
-                        candidates: Vec::new(),
-                        method: None,
-                        detail: Some(format!("probe task join: {join_e}")),
-                    },
-                    Err(_elapsed) => ChipProbeResult {
-                        status: ChipProbeStatus::NotFound,
-                        chip_id: None,
-                        candidates: Vec::new(),
-                        method: None,
-                        detail: Some("chip probe timed out".to_string()),
-                    },
-                };
-                let _ = sink_tx.send(ServerMessage::ProbeChipResult { result });
+            ClientMessage::ProbeChip { port, request_id } => {
+                // A blocking serial operation cannot be aborted by dropping its
+                // JoinHandle. Acknowledge only after it releases the device.
+                let tx = sink_tx.clone();
+                tokio::spawn(async move {
+                    let result = tokio::task::spawn_blocking(move || probe_chip(port.as_deref()))
+                        .await
+                        .unwrap_or_else(|err| ChipProbeResult {
+                            status: ChipProbeStatus::NotFound,
+                            chip_id: None,
+                            candidates: Vec::new(),
+                            method: None,
+                            detail: Some(format!("probe task join: {err}")),
+                        });
+                    let _ = tx.send(ServerMessage::ProbeChipResult { result, request_id });
+                });
             }
             ClientMessage::DeviceReset { port, chip_id } => {
                 // Run on blocking pool so serial `open()` / DTR/RTS never stalls the WS task.
@@ -1335,11 +1332,13 @@ mod tests {
     fn deserialize_probe_chip() {
         let msg: ClientMessage =
             serde_json::from_str(r#"{"type":"probe_chip","port":"/dev/ttyUSB0"}"#).unwrap();
-        assert!(matches!(msg, ClientMessage::ProbeChip { port: Some(p) } if p == "/dev/ttyUSB0"));
+        assert!(
+            matches!(msg, ClientMessage::ProbeChip { port: Some(p), .. } if p == "/dev/ttyUSB0")
+        );
         let msg_no_port: ClientMessage = serde_json::from_str(r#"{"type":"probe_chip"}"#).unwrap();
         assert!(matches!(
             msg_no_port,
-            ClientMessage::ProbeChip { port: None }
+            ClientMessage::ProbeChip { port: None, .. }
         ));
     }
 
