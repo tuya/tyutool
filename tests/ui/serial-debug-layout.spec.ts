@@ -1,6 +1,21 @@
 import { test, expect } from "playwright/test";
 import { openUi } from "./helpers/serial-log";
 
+test("an idle remembered port shows the empty state when no ports are detected", async ({
+  page,
+}) => {
+  await openUi(page, "/serial-debug", "zh-CN", []);
+  await page.evaluate(async () => {
+    const url = "/src/stores/serial-debug.ts";
+    (await import(url)).useSerialDebugStore().port = "COM16";
+  });
+  const port = page.locator("#sd-port");
+  await expect(port).toHaveText("无可用串口");
+  await expect(page.locator("#sd-port-feedback")).toHaveCount(0);
+  await port.click();
+  await expect(page.getByRole("option", { name: "无可用串口" })).toBeDisabled();
+});
+
 test.describe("UI-01 English serial controls do not overlap at minimum window", () => {
   test.setTimeout(15_000);
   for (const mockPort of [false, true]) {
