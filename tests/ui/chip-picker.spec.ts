@@ -60,8 +60,29 @@ test("chip picker searches by module silkscreen, tracks recent chips, handles De
     "Espressif native USB",
   );
 
-  // Search by module silkscreen "CB3S" -> hits BK7231N and selects via Enter
   const searchInput = page.locator(".ty-chip-search-input");
+  const rows = page.locator(".ty-chip-option");
+  await expect(rows).toHaveCount(17);
+  // Only the product name is shown next to the spec until a search matches.
+  const main = rows.locator(".ty-chip-row-main");
+  await expect(main).toHaveText(
+    await rows.locator(".ty-chip-row-name").allTextContents(),
+  );
+  await expect(rows.getByText("9.5 MiB · DFU / SWD")).toBeVisible();
+  await expect(
+    page.getByRole("option", { name: "JieLi WL82 (USB)" }),
+  ).toBeVisible();
+  const t5 = page.getByRole("option", { name: "T5AI" });
+  await searchInput.fill("T5-E1");
+  await expect(t5.locator(".ty-chip-row-match")).toHaveText("T5-E1");
+  await searchInput.fill("BK7258");
+  await expect(rows).toHaveCount(0);
+  await searchInput.fill("ESP32-P4-FUNCTION-EV");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.locator(".ty-chip-row-match")).toHaveText(
+    "ESP32-P4-FUNCTION-EV",
+  );
+  // Search by module silkscreen "CB3S" -> hits BK7231N and selects via Enter
   await searchInput.fill("CB3S");
   await expect(page.getByRole("option")).toHaveCount(1);
   await expect(
