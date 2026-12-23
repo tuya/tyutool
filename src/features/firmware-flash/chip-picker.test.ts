@@ -27,9 +27,7 @@ import { usePortManagerStore } from "@/stores/port-manager";
 import {
   buildChipPickerItems,
   filterChipItems,
-  formatBaudShort,
   formatChipSpec,
-  formatChipSubtitle,
   groupChipItems,
   loadRecentChips,
   normalizeSearchToken,
@@ -79,19 +77,39 @@ describe("chip-picker helpers", () => {
     localStorage.clear();
   });
 
-  it("normalizes search tokens and formats baud / spec / subtitle", () => {
+  it("normalizes search tokens and formats compact picker rows", () => {
     expect(normalizeSearchToken(" ESP32-S3_WROOM ")).toBe("esp32s3wroom");
-    expect(formatBaudShort(921600)).toBe("921k");
-    expect(formatBaudShort(1_500_000)).toBe("1.5M");
-    expect(formatBaudShort(2_000_000)).toBe("2M");
-
     const t5 = CHIP_CATALOG.find((c) => c.id === "t5ai")!;
-    expect(formatChipSpec(t5)).toBe("8 MiB · 921k");
-    expect(formatChipSubtitle(t5)).toContain("BK7258");
+    expect(formatChipSpec(t5)).toBe("8 MiB");
 
     const wl82 = CHIP_CATALOG.find((c) => c.id === "jieli-wl82")!;
-    expect(formatChipSpec(wl82)).toBe("8 MiB · USB");
-    expect(formatChipSubtitle(wl82)).toContain("AC791N");
+    expect(formatChipSpec(wl82)).toBe("8 MiB");
+  });
+
+  it("limits T-series labels and searches to public product and module names", () => {
+    const items = buildChipPickerItems(false, fakeT).filter(
+      (i) => i.family === "tuya",
+    );
+    for (const item of items) {
+      for (const mod of item.descriptor!.modules) {
+        expect(filterChipItems(items, mod).map((i) => i.value)).toContain(
+          item.value,
+        );
+      }
+    }
+    for (const term of [
+      "bk",
+      "BK7238",
+      "BK7231N",
+      "7236",
+      "BK7258",
+      "beken",
+      "博通",
+    ]) {
+      expect(filterChipItems(items, term)).toEqual([]);
+    }
+    expect(filterChipItems(items, "T5")[0].value).toBe("t5ai");
+    expect(filterChipItems(items, "涂鸦")).toHaveLength(items.length);
   });
 
   it("builds items with and without auth-only other and groups them in family order", () => {
@@ -135,13 +153,18 @@ describe("chip-picker helpers", () => {
     expect(t3u[0].value).toBe("t3");
     expect(t3u[0].matchedHint).toBe("T3-U");
 
-    // Underlying silicon & alias match
-    const bk7258 = filterChipItems(items, "bk7258");
-    expect(bk7258[0].value).toBe("t5ai");
-    expect(bk7258[0].matchedHint).toBe("BK7258");
+    // Standalone chips retain silicon and vendor search.
+    expect(filterChipItems(items, "BK7231N").map((i) => i.value)).toEqual([
+      "bk7231n",
+    ]);
+    expect(filterChipItems(items, "beken").map((i) => i.value)).toEqual([
+      "bk7231n",
+    ]);
 
     const ac791 = filterChipItems(items, "ac791");
     expect(ac791[0].value).toBe("jieli-wl82");
+    expect(ac791[0].matchedHint).toBe("AC7911B");
+    expect(filterChipItems(items, "AC791N")[0].matchedHint).toBe("AC791N");
 
     // Chinese vendor keyword
     const espressif = filterChipItems(items, "乐鑫");

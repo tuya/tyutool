@@ -668,13 +668,6 @@ onBeforeUnmount(() => {
                   >
                     {{ opt.matchedHint }}
                   </span>
-                  <span
-                    v-else-if="opt.subtitle"
-                    class="ty-chip-row-sub"
-                    aria-hidden="true"
-                  >
-                    {{ opt.subtitle }}
-                  </span>
                 </span>
                 <span class="ty-chip-row-spec" aria-hidden="true">{{
                   opt.spec
@@ -1058,22 +1051,14 @@ onBeforeUnmount(() => {
 .ty-chip-row-main {
   display: flex;
   align-items: baseline;
-  gap: 0.4rem;
+  flex-wrap: wrap;
+  gap: 0.125rem 0.4rem;
   min-width: 0;
-  overflow: hidden;
 }
 
 .ty-chip-row-name {
   font-weight: 600;
   color: var(--ty-text);
-  white-space: nowrap;
-}
-
-.ty-chip-row-sub {
-  font-size: 0.7rem;
-  color: var(--ty-text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -1084,7 +1069,7 @@ onBeforeUnmount(() => {
   color: var(--ty-primary);
   font-size: 0.6875rem;
   font-weight: 600;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .ty-chip-row-spec {

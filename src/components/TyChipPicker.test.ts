@@ -133,7 +133,7 @@ describe("TyChipPicker", () => {
         document.body.querySelectorAll<HTMLElement>('[role="option"]'),
       );
       expect(options).toHaveLength(17);
-      // Primary accessible name inside option is the chip label (subtitle/spec are aria-hidden)
+      // Primary accessible name inside option is the chip label (match hints and specs are aria-hidden)
       const t1Option = options.find(
         (el) => el.querySelector(".ty-chip-row-name")?.textContent === "T1",
       );

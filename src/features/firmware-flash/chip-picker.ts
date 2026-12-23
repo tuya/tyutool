@@ -21,7 +21,7 @@ export const FAMILY_ORDER: readonly ChipFamily[] = [
 ];
 
 const FAMILY_SEARCH_KEYWORDS: Record<ChipFamily, readonly string[]> = {
-  tuya: ["tuya", "涂鸦", "t系列", "beken", "博通"],
+  tuya: ["tuya", "涂鸦", "t系列"],
   espressif: ["espressif", "esp", "乐鑫"],
   jieli: ["jieli", "jl", "杰理", "usb", "massstorage", "udisk", "免串口"],
   other: ["other", "其他"],
@@ -39,7 +39,6 @@ export interface ChipPickerItem {
   value: string;
   label: string;
   family: ChipFamily;
-  subtitle: string;
   spec: string;
   authOnly: boolean;
   descriptor?: ChipDescriptor;
@@ -60,39 +59,13 @@ export function normalizeSearchToken(raw: string): string {
     .replace(/[\s_-]+/g, "");
 }
 
-export function formatBaudShort(baud: number): string {
-  if (baud >= 1_000_000) {
-    const m = baud / 1_000_000;
-    return `${Number(m.toFixed(1))}M`;
-  }
-  return `${Math.floor(baud / 1000)}k`;
-}
-
 export function formatChipSpec(desc: ChipDescriptor): string {
   const bytes = Number(desc.flashSize);
   const mib = bytes / 1_048_576;
   const sizeText = mib > 0 ? `${mib} MiB` : "—";
-  const linkText =
-    desc.transport === "usbMassStorage"
-      ? "USB"
-      : desc.transport === "usbDfuOrSwd"
-        ? "DFU / SWD"
-        : formatBaudShort(desc.defaultBaudRate);
-  return `${sizeText} · ${linkText}`;
-}
-
-export function formatChipSubtitle(desc: ChipDescriptor): string {
-  const parts: string[] = [];
-  if (
-    normalizeSearchToken(desc.silicon) !==
-    normalizeSearchToken(desc.displayName)
-  ) {
-    parts.push(desc.silicon);
-  }
-  for (const mod of desc.modules.slice(0, parts.length ? 1 : 2)) {
-    parts.push(mod);
-  }
-  return parts.join(" · ");
+  return desc.transport === "usbDfuOrSwd"
+    ? `${sizeText} · DFU / SWD`
+    : sizeText;
 }
 
 export function buildChipPickerItems(
@@ -103,7 +76,6 @@ export function buildChipPickerItems(
     value: desc.id,
     label: t(`flash.chips.${desc.id}`),
     family: desc.family,
-    subtitle: formatChipSubtitle(desc),
     spec: formatChipSpec(desc),
     authOnly: false,
     descriptor: desc,
@@ -114,7 +86,6 @@ export function buildChipPickerItems(
       value: AUTH_ONLY_CHIP_ID,
       label: t(`flash.chips.${AUTH_ONLY_CHIP_ID}`),
       family: "other",
-      subtitle: "",
       spec: "UART",
       authOnly: true,
     });
@@ -158,16 +129,18 @@ function scoreTokenAgainstItem(
     if (modNorm.includes(token)) return { score: 62, hint: mod };
   }
 
-  // Silicon & aliases (e.g. BK7258, AC791N, WL82, S3).
-  const siliconNorm = normalizeSearchToken(desc.silicon);
-  if (siliconNorm === token) return { score: 90, hint: desc.silicon };
-  if (siliconNorm.includes(token)) return { score: 65, hint: desc.silicon };
+  // T-series silicon and aliases must not surface through search or match hints.
+  if (desc.family !== "tuya") {
+    const siliconNorm = normalizeSearchToken(desc.silicon);
+    if (siliconNorm === token) return { score: 90, hint: desc.silicon };
+    if (siliconNorm.includes(token)) return { score: 65, hint: desc.silicon };
 
-  for (const alias of desc.aliases) {
-    const aliasNorm = normalizeSearchToken(alias);
-    if (aliasNorm === token) return { score: 88, hint: alias };
-    if (aliasNorm.startsWith(token)) return { score: 72, hint: alias };
-    if (aliasNorm.includes(token)) return { score: 58, hint: alias };
+    for (const alias of desc.aliases) {
+      const aliasNorm = normalizeSearchToken(alias);
+      if (aliasNorm === token) return { score: 88, hint: alias };
+      if (aliasNorm.startsWith(token)) return { score: 72, hint: alias };
+      if (aliasNorm.includes(token)) return { score: 58, hint: alias };
+    }
   }
 
   // Family / vendor keywords (EN + ZH).

@@ -1250,7 +1250,7 @@
     "mismatch": "The saved device is missing or ambiguous. Check the device or reselect a port."
   },
   "chipPicker": {
-    "searchPlaceholder": "Search chip, module (T3-U, CB3S) or vendor…",
+    "searchPlaceholder": "Search model, module or vendor",
     "searchAria": "Search chip platforms",
     "clearSearch": "Clear search",
     "detect": "Detect",

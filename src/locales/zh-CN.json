@@ -1250,7 +1250,7 @@
     "mismatch": "项目记忆的设备未连接或身份不唯一，请检查设备或重新选择串口。"
   },
   "chipPicker": {
-    "searchPlaceholder": "搜芯片、模组丝印（T3-U / CB3S）或厂商…",
+    "searchPlaceholder": "搜索型号、模组丝印或厂商",
     "searchAria": "搜索芯片平台",
     "clearSearch": "清空搜索",
     "detect": "探测",
