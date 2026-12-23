@@ -319,7 +319,7 @@ it("correlates concurrent probes and cleans up on disconnect", async () => {
   });
   expect((await second).status).toBe("notFound");
   ws.fireClose();
-  await expect(first).rejects.toThrow(/WebSocket closed/);
+  await expect(first).rejects.toThrow(/connection closed/);
   expect(ws.temporaryListenerCount).toBe(0);
 });
 
