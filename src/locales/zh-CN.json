@@ -1260,6 +1260,7 @@
     "probeConfirmed": "已确认连接芯片：{chip}。",
     "probePortBusy": "当前串口已被占用，请先关闭占用会话后再探测。",
     "probePortBusyDetail": "当前串口已被占用（{holder}），请先关闭后再探测。",
+    "probeFlashHint": "检测到 {size} MiB Flash，建议选择 {chip}。请确认型号。",
     "probeNarrowed": "已缩小候选范围，请点击选择：",
     "probeNotFound": "未自动识别到芯片（如无自动复位电路，请按住 BOOT 并短按 RESET 后重试，或直接在下方搜索）。",
     "firmwareDetected": "固件镜像头匹配 {chip}。",

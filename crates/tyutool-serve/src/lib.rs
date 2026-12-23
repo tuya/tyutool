@@ -553,6 +553,7 @@ async fn handle_connection_in(
                             status: ChipProbeStatus::NotFound,
                             chip_id: None,
                             candidates: Vec::new(),
+                            flash_hint_mib: None,
                             method: None,
                             detail: Some(format!("probe task join: {err}")),
                         });

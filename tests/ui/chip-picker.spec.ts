@@ -92,8 +92,13 @@ test("chip picker searches by module silkscreen, tracks recent chips, handles De
     candidates: ["t3", "t5ai"],
     method: "beken-rom",
     detail: "Beken",
+    flashHintMib: 4,
   };
   await page.locator(".ty-chip-detect-btn").click();
+  await expect(page.locator(".ty-chip-context-banner")).toContainText(
+    "4 MiB flash suggests T3",
+  );
+  await expect(trigger).toContainText("BK7231N");
   await page
     .locator(".ty-chip-context-banner .ty-chip-pill", { hasText: "T3" })
     .click();

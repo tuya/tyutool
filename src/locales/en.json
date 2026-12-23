@@ -1260,6 +1260,7 @@
     "probeConfirmed": "Confirmed connected chip: {chip}.",
     "probePortBusy": "Selected port is busy. Close the active session before detecting.",
     "probePortBusyDetail": "Selected port is busy ({holder}). Close it before detecting.",
+    "probeFlashHint": "{size} MiB flash suggests {chip}. Please confirm the model.",
     "probeNarrowed": "Possible matches — pick one:",
     "probeNotFound": "No chip detected. If your board lacks auto-reset, hold BOOT and press RESET before retrying, or search below.",
     "firmwareDetected": "Firmware header matches {chip}.",

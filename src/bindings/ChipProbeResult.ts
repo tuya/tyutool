@@ -4,4 +4,4 @@ import type { ChipProbeStatus } from "./ChipProbeStatus";
 /**
  * Structured result returned to GUI frontends after an explicit chip probe.
  */
-export type ChipProbeResult = { status: ChipProbeStatus, chipId?: string | null, candidates: Array<string>, method?: string | null, detail?: string | null, };
+export type ChipProbeResult = { status: ChipProbeStatus, chipId?: string | null, candidates: Array<string>, flashHintMib?: number | null, method?: string | null, detail?: string | null, };
