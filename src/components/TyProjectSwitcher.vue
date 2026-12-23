@@ -121,8 +121,15 @@ async function form(action: typeof mode.value) {
   await nextTick();
   dialog.value?.querySelector<HTMLInputElement>("#project-name")?.focus();
 }
+const submitDisabled = computed(
+  () =>
+    store.unreadable ||
+    store.blocked ||
+    store.switching ||
+    (mode.value === "list" && selected.value === store.library.active),
+);
 async function submit() {
-  if (store.blocked || store.switching) return;
+  if (submitDisabled.value) return;
   const id = selected.value;
   const n = name.value.trim();
   if (
@@ -271,7 +278,9 @@ async function download() {
               <button
                 type="button"
                 :aria-pressed="selected === null"
+                :title="t('projects.switchHint')"
                 @click="choose(null)"
+                @dblclick="submit"
               >
                 <b>{{ t("projects.free") }}</b><span v-if="!store.current">{{
                   t("projects.current")
@@ -283,7 +292,9 @@ async function download() {
                 :key="p.id"
                 type="button"
                 :aria-pressed="p.id === selected"
+                :title="t('projects.switchHint')"
                 @click="choose(p.id)"
+                @dblclick="submit"
               >
                 <b>{{ p.name }}</b><span v-if="store.library.active === p.id">{{
                   t("projects.current")
@@ -481,11 +492,7 @@ async function download() {
                   ? 'ty-btn-danger-solid'
                   : 'ty-btn-primary-solid'
               "
-              :disabled="
-                store.unreadable ||
-                store.blocked ||
-                (mode === 'list' && selected === store.library.active)
-              "
+              :disabled="submitDisabled"
             >
               {{
                 mode === "create"

@@ -96,8 +96,12 @@ const allKnownPortRows = computed<TauriSerialPortRow[]>(() => {
   return [...availablePortRows.value, { path: s.port.trim() }];
 });
 
+const showNoPorts = computed(
+  () =>
+    !availablePortRows.value.length && !s.open && !s.opening && !s.retryPort,
+);
 const serialPortOptions = computed(() => {
-  if (allKnownPortRows.value.length === 0) {
+  if (showNoPorts.value) {
     return [
       { value: "", label: t("flash.noPortsPlaceholder"), disabled: true },
     ];
@@ -176,15 +180,15 @@ const selectedBaudRate = computed({
   },
 });
 
-const portFeedback = computed(() =>
-  portsError.value
-    ? t("serialDebug.conn.portsFailed", { msg: portsError.value })
-    : devices.mismatch("debug", s.port)
-      ? t("devices.mismatch")
-      : s.port && !selectedPortAvailable.value
-        ? t("serialDebug.conn.rememberedUnavailable", { port: s.port })
-        : "",
-);
+const portFeedback = computed(() => {
+  if (portsError.value)
+    return t("serialDebug.conn.portsFailed", { msg: portsError.value });
+  if (showNoPorts.value) return "";
+  if (devices.mismatch("debug", s.port)) return t("devices.mismatch");
+  return s.port && !selectedPortAvailable.value
+    ? t("serialDebug.conn.rememberedUnavailable", { port: s.port })
+    : "";
+});
 const canOpen = computed(
   () =>
     !s.opening &&
@@ -404,11 +408,7 @@ onDeactivated(() => {
           :options="serialPortOptions"
           :aria-label="t('serialDebug.conn.port')"
           :aria-describedby="portFeedback ? 'sd-port-feedback' : undefined"
-          :placeholder="
-            allKnownPortRows.length === 0
-              ? t('flash.noPortsPlaceholder')
-              : undefined
-          "
+          :placeholder="showNoPorts ? t('flash.noPortsPlaceholder') : undefined"
           :disabled="s.open || s.opening"
           class="w-[13rem] min-w-0"
         />

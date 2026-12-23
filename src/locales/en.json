@@ -5,6 +5,7 @@
     "retry": "Check again",
     "title": "Project profiles",
     "free": "Free mode",
+    "switchHint": "Click to preview, double-click to switch.",
     "freeHint": "Remembers your last settings",
     "current": "Current",
     "search": "Find project or chip",

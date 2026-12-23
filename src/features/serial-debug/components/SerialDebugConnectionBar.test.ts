@@ -212,14 +212,20 @@ describe("SerialDebugConnectionBar reboot target UI", () => {
     },
   );
 
-  it("keeps a remembered port when no replacements are available", async () => {
+  it("shows the empty placeholder without forgetting the disconnected port", async () => {
     const s = useSerialDebugStore();
     s.port = "COM6";
     vi.mocked(wsTransport.listPorts).mockResolvedValue([]);
     mountComponent();
     await flush();
     expect(s.port).toBe("COM6");
-    expect(host!.querySelector("#sd-port")?.textContent).toContain("COM6");
+    expect(host!.querySelector("#sd-port")?.textContent).toContain("No ports");
+    expect(host!.querySelector("#sd-port-feedback")).toBeNull();
+    expect(
+      [...host!.querySelectorAll("button")].find(
+        (b) => b.textContent?.trim() === "Open",
+      )!.disabled,
+    ).toBe(true);
   });
 
   it("scans once on first activation and again when returning while disconnected", async () => {

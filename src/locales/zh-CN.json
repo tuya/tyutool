@@ -5,6 +5,7 @@
     "retry": "重新检查",
     "title": "项目配置",
     "free": "自由模式",
+    "switchHint": "单击预览，双击切换。",
     "freeHint": "自动保留上次使用的配置",
     "current": "当前",
     "search": "搜索项目或芯片",

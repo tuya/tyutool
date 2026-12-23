@@ -274,13 +274,14 @@ for (const width of [1024, 1549]) {
                   : "无可用串口",
             );
           else if (path === "/serial-debug") {
-            await expect(page.locator("#sd-port")).toContainText("MOCK_PORT_1");
-            if (ports.length)
-              await expect(page.locator("#sd-port-feedback")).toHaveCount(0);
-            else
-              await expect(page.locator("#sd-port-feedback")).toContainText(
-                "MOCK_PORT_1",
-              );
+            await expect(page.locator("#sd-port")).toHaveText(
+              ports.length
+                ? "MOCK_PORT_1"
+                : locale === "en"
+                  ? "No ports available"
+                  : "无可用串口",
+            );
+            await expect(page.locator("#sd-port-feedback")).toHaveCount(0);
           } else
             await expect(
               page
@@ -406,11 +407,10 @@ for (const locale of ["en", "zh-CN"]) {
     await port.click();
     state.ports = [];
     state.deviceChanged();
-    await expect(port).toContainText("COM6");
-    await expect(page.getByRole("option", { name: /COM6/ })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
+    const empty = locale === "en" ? "No ports available" : "无可用串口";
+    await expect(port).toHaveText(empty);
+    await expect(page.getByRole("option", { name: /COM6/ })).toHaveCount(0);
+    await expect(page.getByRole("option", { name: empty })).toBeDisabled();
 
     state.ports = ["COM22", "COM23"];
     state.deviceChanged();

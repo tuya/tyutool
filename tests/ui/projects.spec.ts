@@ -326,6 +326,47 @@ test.describe("serial project isolation", () => {
     }
   });
 
+  test("single click previews and double click switches projects or free mode", async ({
+    page,
+  }) => {
+    const trigger = page.locator(".project-switch");
+    const dialog = page.locator("dialog.projects");
+    const row = (name: string) =>
+      dialog.locator(".list").getByRole("button", { name });
+
+    await trigger.click();
+    await row("Board B").click();
+    await expect(dialog.locator(".detail h3")).toHaveText("Board B");
+    await expect(trigger).toHaveText("Board A");
+    await row("Board A").dblclick();
+    await expect(dialog).toBeVisible();
+    await row("Board B").dblclick();
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toHaveText("Board B");
+
+    await trigger.click();
+    await row("Free mode").dblclick();
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toHaveText("Free mode");
+  });
+
+  test("double click cannot switch during firmware inspection", async ({
+    page,
+  }) => {
+    await page.evaluate(async () => {
+      const url = "/src/stores/flash.ts";
+      (await import(url)).useFlashStore().flashSegments[0].inspecting = true;
+    });
+    const trigger = page.locator(".project-switch");
+    const dialog = page.locator("dialog.projects");
+    await trigger.click();
+    await dialog.getByRole("button", { name: /Board B/ }).dblclick();
+    await expect(
+      dialog.getByRole("button", { name: "Switch project" }),
+    ).toBeDisabled();
+    await expect(trigger).toHaveText("Board A");
+  });
+
   async function switchToB(page: Page) {
     const dialog = page.locator("dialog.projects");
     await page.locator(".project-switch").click();
