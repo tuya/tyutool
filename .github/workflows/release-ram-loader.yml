@@ -118,7 +118,7 @@ jobs:
           GITEE_USER: ${{ secrets.GITEE_USER }}
           GITEE_REPO: ${{ secrets.GITEE_REPO }}
           TAG: ram-loader
-          GITEE_TARGET_COMMITISH: refactor/v3
+          GITEE_TARGET_COMMITISH: master
           RELEASE_NAME: RAM 引导固件 (ram-loader)
           RELEASE_BODY: LN882H / GD32VW553 刷写所需的 RAM 引导固件，工具按需下载并缓存。资产由 release-ram-loader workflow 自动维护。
         run: |

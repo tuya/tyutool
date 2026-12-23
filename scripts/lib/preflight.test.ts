@@ -3,8 +3,7 @@ import { evaluatePreEditChecks, type PreflightState } from './preflight.js';
 
 const OK: PreflightState = {
   version: '3.0.14',
-  branch: 'refactor/v3',
-  expectedBranch: 'refactor/v3',
+  branch: 'master',
   isClean: true,
   ahead: 0,
   behind: 0,
@@ -22,7 +21,7 @@ describe('evaluatePreEditChecks', () => {
     expect(evaluatePreEditChecks({ ...OK, version: 'v3.0' }).length).toBeGreaterThan(0);
   });
   it('rejects the wrong branch', () => {
-    expect(evaluatePreEditChecks({ ...OK, branch: 'main' }).length).toBeGreaterThan(0);
+    expect(evaluatePreEditChecks({ ...OK, branch: 'release/v2' })).toEqual(['当前分支 release/v2，应为 master']);
   });
   it('rejects a dirty tree', () => {
     expect(evaluatePreEditChecks({ ...OK, isClean: false }).length).toBeGreaterThan(0);

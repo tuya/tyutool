@@ -4,7 +4,7 @@ import ast, sys, pathlib
 if len(sys.argv) != 3:
     sys.exit(f"Usage: {sys.argv[0]} <ram_bin.py> <output.bin>")
 
-# Source: https://raw.githubusercontent.com/tuya/tyutool/master/tyutool/flash/ln882h/ram_bin.py
+# Source: https://raw.githubusercontent.com/tuya/tyutool/release/v2/tyutool/flash/ln882h/ram_bin.py
 src = pathlib.Path(sys.argv[1]).read_text()
 data = None
 for line in src.splitlines():

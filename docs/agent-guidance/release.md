@@ -1,12 +1,12 @@
 # tyutool v3 release workflow
 
-Use this workflow for the main tyutool release line on `refactor/v3`. The [repository branch rules](../../AGENTS.md#working-in-this-repository) define the release exception and the PR policy. Bridge uses its [own release workflow](../../crates/tyutool-bridge/AGENTS.md#branch--release-model-fork-only). Firmware assets follow the [publishing contract](firmware-assets.md).
+Use this workflow for the main tyutool release line on `master`. The [repository branch rules](../../AGENTS.md#working-in-this-repository) define the release exception and the PR policy. Bridge uses its [own release workflow](../../crates/tyutool-bridge/AGENTS.md#branch--release-model-fork-only). Firmware assets follow the [publishing contract](firmware-assets.md).
 
 `v<X.Y.Z>` tags trigger the [release workflow](../../.github/workflows/release.yml), which syncs version fields for the build on CI runners. Prepare the version in Git before tagging. A manual workflow dispatch produces beta artifacts with a `.beta` filename suffix. The [release guide](../release.md) describes the regional manifests, rollback, and local debug packaging.
 
 ## Automated release
 
-Use `pnpm run release <X.Y.Z>` from a clean checkout on `refactor/v3` when the release is authorized and the operator can push the release commit. Install `git-cliff` for the changelog draft and verify GitHub CLI authentication with `gh auth status`.
+Use `pnpm run release <X.Y.Z>` from a clean checkout on `master` when the release is authorized and the operator can push the release commit. Install `git-cliff` for the changelog draft and verify GitHub CLI authentication with `gh auth status`.
 
 The [script](../../scripts/release.ts) fetches current refs, requires zero local/remote divergence, checks that the tag is unused locally and remotely, and checks that CI passed for HEAD. It opens `CHANGELOG.md` in the configured editor and validates the edited section before proceeding. For a GUI editor, use a blocking command such as `EDITOR="code --wait"`.
 
@@ -16,7 +16,7 @@ After validation, the script synchronizes [VERSION_FILES](../../scripts/lib/vers
 
 Use a release PR when the version and changelog should be reviewed before merging or when direct release push permissions are unavailable.
 
-1. Start from a clean checkout of the current `refactor/v3` and create `<initials>/release-<version>`.
+1. Start from a clean checkout of the current `master` and create `<initials>/release-<version>`.
 2. From that checkout's repository root, run `pnpm run version:set <X.Y.Z>`. Edit the changelog as described below. Run `cargo update --workspace` to refresh `Cargo.lock`.
 3. Stage the paths declared by `VERSION_FILES` plus the lockfile and changelog. This Bash example reads the same list as the release script, including the root `Cargo.toml`.
 
@@ -33,8 +33,8 @@ Use a release PR when the version and changelog should be reviewed before mergin
    git diff --cached --name-only
    ```
 
-   Confirm the staged paths and diff contain only the intended release changes before committing. Commit the release bump and open a PR to `refactor/v3` when authorized.
-4. After the PR merges, identify the exact merged release commit on `refactor/v3`. Verify its CI status, changelog, and version files. Confirm the tag is unused. When authorized, tag that commit as `v<X.Y.Z>` and push that tag.
+   Confirm the staged paths and diff contain only the intended release changes before committing. Commit the release bump and open a PR to `master` when authorized.
+4. After the PR merges, identify the exact merged release commit on `master`. Verify its CI status, changelog, and version files. Confirm the tag is unused. When authorized, tag that commit as `v<X.Y.Z>` and push that tag.
 
 ## Changelog
 
