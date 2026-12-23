@@ -1330,10 +1330,12 @@ mod tests {
 
     #[test]
     fn deserialize_probe_chip() {
-        let msg: ClientMessage =
-            serde_json::from_str(r#"{"type":"probe_chip","port":"/dev/ttyUSB0"}"#).unwrap();
+        let msg: ClientMessage = serde_json::from_str(
+            r#"{"type":"probe_chip","port":"/dev/ttyUSB0","request_id":"probe-1"}"#,
+        )
+        .unwrap();
         assert!(
-            matches!(msg, ClientMessage::ProbeChip { port: Some(p), .. } if p == "/dev/ttyUSB0")
+            matches!(msg, ClientMessage::ProbeChip { port: Some(p), request_id: Some(id) } if p == "/dev/ttyUSB0" && id == "probe-1")
         );
         let msg_no_port: ClientMessage = serde_json::from_str(r#"{"type":"probe_chip"}"#).unwrap();
         assert!(matches!(

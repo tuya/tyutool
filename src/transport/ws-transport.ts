@@ -59,13 +59,14 @@ export class WsTransport {
 
   private async requestData<T>(
     request:
+      | { type: "probe_chip"; port: string | null }
       | { type: "list_swd_probes"; python: string }
       | { type: "preview_qio"; content: string; swd: boolean },
     responseType: string,
-    field: "probes" | "partitions",
+    field: "probes" | "partitions" | "result",
   ): Promise<T> {
     const ws = await this.connect();
-    const requestId = this.newSerialDebugRequestId(request.type);
+    const requestId = this.newRequestId(request.type);
     return new Promise((resolve, reject) => {
       const finish = () => {
         clearTimeout(timer);
@@ -77,14 +78,20 @@ export class WsTransport {
         finish();
         reject(new Error("Local request connection closed"));
       };
-      const timer = setTimeout(() => {
-        finish();
-        reject(new Error("Local request timed out"));
-      }, 65000);
+      // The probe owns the serial port until the bounded worker finishes.
+      // A UI timer cannot interrupt a blocking driver call.
+      const timer =
+        request.type === "probe_chip"
+          ? undefined
+          : setTimeout(() => {
+              finish();
+              reject(new Error("Local request timed out"));
+            }, 65000);
       const handler = (event: MessageEvent) => {
         let msg: {
           type: string;
           request_id?: string;
+          result?: T;
           probes?: T;
           partitions?: T;
           message?: string;
@@ -271,45 +278,11 @@ export class WsTransport {
   }
 
   async probeChip(port: string | null): Promise<ChipProbeResult> {
-    const ws = await this.connect();
-    const request_id = this.newRequestId("probe");
-    // Keep the claim until the worker has actually closed the serial handle.
-    return new Promise((resolve, reject) => {
-      const cleanup = () => {
-        ws.removeEventListener("message", handler);
-        ws.removeEventListener("close", lost);
-        ws.removeEventListener("error", lost);
-      };
-      const lost = () => {
-        cleanup();
-        reject(new Error("WebSocket closed during chip probe"));
-      };
-      const handler = (ev: MessageEvent) => {
-        let msg;
-        try {
-          msg = JSON.parse(ev.data);
-        } catch {
-          return;
-        }
-        if (msg?.request_id !== request_id) return;
-        if (msg.type === "error") {
-          cleanup();
-          reject(new Error(msg.message));
-        } else if (msg.type === "probe_chip_result" && msg.result) {
-          cleanup();
-          resolve(msg.result);
-        }
-      };
-      ws.addEventListener("message", handler);
-      ws.addEventListener("close", lost);
-      ws.addEventListener("error", lost);
-      try {
-        ws.send(JSON.stringify({ type: "probe_chip", port, request_id }));
-      } catch (err) {
-        cleanup();
-        reject(err);
-      }
-    });
+    return this.requestData(
+      { type: "probe_chip", port },
+      "probe_chip_result",
+      "result",
+    );
   }
 
   async deviceReset(port: string, chipId: string): Promise<void> {

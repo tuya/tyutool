@@ -10,7 +10,7 @@
 //!    (e.g. Espressif native USB `0x303A`).
 
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use espflash::connection::{Connection, ResetAfterOperation, ResetBeforeOperation};
 use espflash::flasher::Flasher;
@@ -202,7 +202,7 @@ fn probe_esp_uart(port_name: &str, info: &UsbPortInfo) -> Option<ChipProbeResult
     map_esp_chip(chip).map(|id| ChipProbeResult::detected(id, "esp-rom", Some(format!("{chip:?}"))))
 }
 
-fn probe_beken_uart(port_name: &str) -> Option<ChipProbeResult> {
+fn probe_beken_uart(port_name: &str, deadline: Instant) -> Option<ChipProbeResult> {
     let serial_io = beken_transport::SerialIo::open(port_name, 115_200).ok()?;
     let cancel = AtomicBool::new(false);
     let log = |msg: &str| log::debug!("[chip-probe/beken] {msg}");
@@ -211,10 +211,13 @@ fn probe_beken_uart(port_name: &str) -> Option<ChipProbeResult> {
 
     let mut linked = false;
     for _ in 0..2 {
-        if transport.reset_into_download_mode_t5ai().is_err() {
+        if Instant::now() >= deadline || transport.reset_into_download_mode_t5ai().is_err() {
             break;
         }
         std::thread::sleep(Duration::from_millis(4));
+        if Instant::now() >= deadline {
+            break;
+        }
         transport.clear_rx();
         if transport.handshake(45, 2).is_ok() {
             linked = true;
@@ -228,6 +231,9 @@ fn probe_beken_uart(port_name: &str) -> Option<ChipProbeResult> {
     const CHIP_ID_REGS: &[u32] = &[0x4401_0004, 0x0080_0000, 0x3401_0004];
     let mut detected_id = None;
     for &reg_addr in CHIP_ID_REGS {
+        if Instant::now() >= deadline {
+            break;
+        }
         let payload = command::build::read_reg(reg_addr);
         let tx = frame::encode_standard(command::CMD_READ_REG, &payload);
         if transport.send_raw(&tx).is_ok() {
@@ -259,6 +265,24 @@ fn probe_beken_uart(port_name: &str) -> Option<ChipProbeResult> {
 /// On-demand, user-initiated chip detection. Safe to run on a blocking worker
 /// thread; never called during background port scans.
 pub fn probe_chip(port: Option<&str>) -> ChipProbeResult {
+    probe_until(port, Instant::now() + Duration::from_secs(10))
+}
+
+// Cooperative deadline: let an in-flight driver call and any reboot cleanup
+// finish before releasing the port. Never apply a late identification.
+fn probe_until(port: Option<&str>, deadline: Instant) -> ChipProbeResult {
+    let timed_out = || ChipProbeResult::not_found(Some("chip probe timed out".into()));
+    if Instant::now() >= deadline {
+        return timed_out();
+    }
+    let result = probe_target(port, deadline);
+    if Instant::now() >= deadline {
+        return timed_out();
+    }
+    result
+}
+
+fn probe_target(port: Option<&str>, deadline: Instant) -> ChipProbeResult {
     let trimmed = port
         .map(str::trim)
         .filter(|p| !p.is_empty() && *p != "auto");
@@ -293,12 +317,15 @@ pub fn probe_chip(port: Option<&str>) -> ChipProbeResult {
     let is_espressif_usb = usb_info.vid == ESPRESSIF_VID
         || listed_entry.is_some_and(|p| p.usb_vid == Some(ESPRESSIF_VID));
 
+    if Instant::now() >= deadline {
+        return ChipProbeResult::not_found(None);
+    }
     if let Some(res) = probe_esp_uart(port_name, &usb_info) {
         return res;
     }
 
-    if !is_espressif_usb {
-        if let Some(res) = probe_beken_uart(port_name) {
+    if !is_espressif_usb && Instant::now() < deadline {
+        if let Some(res) = probe_beken_uart(port_name, deadline) {
             return res;
         }
     }
@@ -317,6 +344,15 @@ pub fn probe_chip(port: Option<&str>) -> ChipProbeResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expired_probe_never_starts_uart_or_usb_detection() {
+        for port in [None, Some("COM4")] {
+            let result = probe_until(port, Instant::now());
+            assert_eq!(result.status, ChipProbeStatus::NotFound);
+            assert_eq!(result.detail.as_deref(), Some("chip probe timed out"));
+        }
+    }
 
     #[test]
     fn recorded_t5ai_id_is_not_unique_to_t3() {

@@ -15,6 +15,18 @@ function segment(start: number, size: number): FlashSegment {
 }
 
 describe("flash preflight", () => {
+  it("leaves GD32H77X package placement to QIO preview", () => {
+    const image = {
+      ...segment(0, 4096),
+      startAddr: "invalid",
+      endAddr: "invalid",
+    };
+    const plan = planFlash("gd32h77x", [image]);
+    expect(plan.packaged).toBe(true);
+    expect(plan.capacity).toBe(0x980000);
+    expect(plan.errors).toEqual([]);
+    expect(planFlash("gd32h77x", [image, image]).errors).toHaveLength(1);
+  });
   it("allows adjacent sectors ending exactly at capacity", () => {
     const plan = planFlash("t5ai", [
       segment(0, 4096),
