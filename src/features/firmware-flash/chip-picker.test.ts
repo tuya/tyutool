@@ -233,6 +233,51 @@ describe("chip-picker helpers", () => {
     expect(probeChipMock).not.toHaveBeenCalled();
   });
 
+  it("holds the claim until completion and releases it on failure", async () => {
+    const pm = usePortManagerStore();
+    let fail!: (err: Error) => void;
+    probeChipMock.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+    );
+    const pending = probeChipTarget("COM4");
+    expect((await probeChipTarget("COM4")).status).toBe("portBusy");
+    expect(
+      await pm.acquire({
+        id: "flash",
+        port: "COM4",
+        onReleaseRequest: async () => true,
+        onReleased: () => {},
+      }),
+    ).toBe("denied");
+    fail(new Error("offline"));
+    await expect(pending).rejects.toThrow("offline");
+    expect(pm.currentOwner("COM4")).toBeNull();
+  });
+
+  it("discards unplugged results without releasing a replacement claim", async () => {
+    const pm = usePortManagerStore();
+    let finish!: (result: unknown) => void;
+    probeChipMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const pending = probeChipTarget("COM4");
+    await vi.waitFor(() => expect(probeChipMock).toHaveBeenCalled());
+    pm.notifyUnplugged("COM4");
+    await pm.acquire({
+      id: "serial-debug",
+      port: "COM4",
+      onReleaseRequest: async () => false,
+      onReleased: () => {},
+    });
+    finish({ status: "detected", chipId: "t3", candidates: [] });
+    expect((await pending).status).toBe("notFound");
+    expect(pm.currentOwner("COM4")).toBe("serial-debug");
+  });
+
   it("dispatches explicit Detect probe to wsTransport on web and invoke on Tauri", async () => {
     probeChipMock.mockResolvedValue({
       status: "detected",

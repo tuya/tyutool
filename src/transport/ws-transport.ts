@@ -193,11 +193,11 @@ export class WsTransport {
   private detachDisconnect?: () => void;
   private activeSerialDebugCloseResolve: (() => void) | null = null;
   private serialDebugClosePromise: Promise<void> | null = null;
-  private nextSerialDebugRequestId = 1;
+  private nextRequestId = 1;
 
-  private newSerialDebugRequestId(prefix: string): string {
-    const id = `${prefix}-${this.nextSerialDebugRequestId}`;
-    this.nextSerialDebugRequestId += 1;
+  private newRequestId(prefix: string): string {
+    const id = `${prefix}-${this.nextRequestId}`;
+    this.nextRequestId += 1;
     return id;
   }
 
@@ -272,39 +272,43 @@ export class WsTransport {
 
   async probeChip(port: string | null): Promise<ChipProbeResult> {
     const ws = await this.connect();
+    const request_id = this.newRequestId("probe");
+    // Keep the claim until the worker has actually closed the serial handle.
     return new Promise((resolve, reject) => {
-      const finish = (fn: () => void) => {
-        clearTimeout(timeout);
+      const cleanup = () => {
         ws.removeEventListener("message", handler);
-        fn();
+        ws.removeEventListener("close", lost);
+        ws.removeEventListener("error", lost);
       };
-
-      const timeout = setTimeout(() => {
-        ws.removeEventListener("message", handler);
-        reject(new Error("probeChip timeout"));
-      }, 12000);
-
+      const lost = () => {
+        cleanup();
+        reject(new Error("WebSocket closed during chip probe"));
+      };
       const handler = (ev: MessageEvent) => {
-        let msg: {
-          type: string;
-          result?: ChipProbeResult;
-          message?: string;
-        };
+        let msg;
         try {
-          msg = JSON.parse(ev.data as string) as typeof msg;
+          msg = JSON.parse(ev.data);
         } catch {
           return;
         }
+        if (msg?.request_id !== request_id) return;
         if (msg.type === "error") {
-          finish(() => reject(new Error(msg.message ?? "server error")));
-          return;
-        }
-        if (msg.type === "probe_chip_result" && msg.result) {
-          finish(() => resolve(msg.result!));
+          cleanup();
+          reject(new Error(msg.message));
+        } else if (msg.type === "probe_chip_result" && msg.result) {
+          cleanup();
+          resolve(msg.result);
         }
       };
       ws.addEventListener("message", handler);
-      ws.send(JSON.stringify({ type: "probe_chip", port }));
+      ws.addEventListener("close", lost);
+      ws.addEventListener("error", lost);
+      try {
+        ws.send(JSON.stringify({ type: "probe_chip", port, request_id }));
+      } catch (err) {
+        cleanup();
+        reject(err);
+      }
     });
   }
 
@@ -773,7 +777,7 @@ export class WsTransport {
 
   async serialDebugSend(bytes: Uint8Array): Promise<void> {
     const ws = await this.connect();
-    const request_id = this.newSerialDebugRequestId("send");
+    const request_id = this.newRequestId("send");
     await new Promise<void>((resolve, reject) => {
       const finish = (error?: unknown) => {
         clearTimeout(timer);
@@ -846,7 +850,7 @@ export class WsTransport {
     color: string,
   ): Promise<SerialDebugFilterUpdatePayload> {
     const ws = await this.connect();
-    const requestId = this.newSerialDebugRequestId("serial-debug-filter-add");
+    const requestId = this.newRequestId("serial-debug-filter-add");
     return new Promise((resolve, reject) => {
       const cleanup = () => {
         ws.removeEventListener("message", handler);
@@ -935,7 +939,7 @@ export class WsTransport {
     limit: number,
   ): Promise<SerialDebugFilterPage> {
     const ws = await this.connect();
-    const requestId = this.newSerialDebugRequestId("serial-debug-filter-page");
+    const requestId = this.newRequestId("serial-debug-filter-page");
     return new Promise((resolve, reject) => {
       const cleanup = () => {
         ws.removeEventListener("message", handler);
@@ -1006,7 +1010,7 @@ export class WsTransport {
     limit: number,
   ): Promise<SerialDebugSessionPage> {
     const ws = await this.connect();
-    const requestId = this.newSerialDebugRequestId("serial-debug-session-page");
+    const requestId = this.newRequestId("serial-debug-session-page");
     return new Promise((resolve, reject) => {
       const cleanup = () => {
         ws.removeEventListener("message", handler);

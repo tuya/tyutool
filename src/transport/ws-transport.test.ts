@@ -301,6 +301,28 @@ describe("connect lifecycle (isAvailable)", () => {
   });
 });
 
+it("correlates concurrent probes and cleans up on disconnect", async () => {
+  const t = new WsTransport();
+  const first = t.probeChip("COM4");
+  const ws = latest();
+  ws.open();
+  await flush();
+  const second = t.probeChip("COM5");
+  await flush();
+  const { request_id } = ws.lastSent as { request_id: string };
+  expect(request_id).toBeTruthy();
+  ws.recv({ type: "error", message: "unrelated" });
+  ws.recv({
+    type: "probe_chip_result",
+    request_id,
+    result: { status: "notFound", candidates: [] },
+  });
+  expect((await second).status).toBe("notFound");
+  ws.fireClose();
+  await expect(first).rejects.toThrow(/WebSocket closed/);
+  expect(ws.temporaryListenerCount).toBe(0);
+});
+
 describe("deviceReset", () => {
   it("sends a device_reset frame and resolves on ok result", async () => {
     const t = new WsTransport();

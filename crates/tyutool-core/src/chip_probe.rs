@@ -7,7 +7,7 @@
 //!    [`crate::serial::check_port_available`] before touching DTR/RTS.
 //! 3. Try bounded ESP BootROM detection, then bounded Beken `LinkCheck` +
 //!    `ReadReg(ChipID)` detection, then fall back to passive USB VID narrowing
-//!    (e.g. Espressif native USB `0x303A`) or a fast JieLi SCSI check.
+//!    (e.g. Espressif native USB `0x303A`).
 
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -118,25 +118,38 @@ pub(crate) fn map_esp_chip(chip: Chip) -> Option<&'static str> {
     }
 }
 
-/// Classify a raw 32-bit Beken ChipID register value into either an exact
-/// supported chip or a narrowed candidate set.
-pub(crate) fn classify_beken_chip_id(chip_id: u32) -> ChipProbeResult {
-    let hex = format!("{chip_id:08X}");
-    let detail = Some(format!("ChipID 0x{hex}"));
-    if hex.contains("7258") {
-        ChipProbeResult::detected("t5ai", "beken-rom", detail)
-    } else if hex.contains("7236") {
-        ChipProbeResult::detected("t3", "beken-rom", detail)
-    } else if hex.contains("7238") {
-        ChipProbeResult::detected("t1", "beken-rom", detail)
-    } else if hex.contains("7231") {
-        ChipProbeResult::narrowed(&["bk7231n", "t2"], "beken-rom", detail)
-    } else {
-        ChipProbeResult::narrowed(
-            &["t5ai", "t3", "t2", "t1", "bk7231n", "t9"],
-            "beken-rom",
-            detail,
-        )
+// A silicon identifier alone does not establish the board variant. In
+// particular, the recorded T5AI reports 0x72360101, also in the T3 family.
+fn classify_beken_chip_id(chip_id: u32) -> ChipProbeResult {
+    let candidates: &[&str] = match chip_id >> 16 {
+        0x7236 => &["t5ai", "t3"],
+        0x7231 => &["bk7231n", "t2"],
+        _ => &["t5ai", "t3", "t2", "t1", "bk7231n", "t9"],
+    };
+    ChipProbeResult::narrowed(
+        candidates,
+        "beken-rom",
+        Some(format!("ChipID 0x{chip_id:08X}")),
+    )
+}
+
+fn classify_jieli(label: String) -> ChipProbeResult {
+    let mut wl82 = false;
+    let mut wl83 = false;
+    for token in label
+        .to_ascii_uppercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+    {
+        match token {
+            "WL82" | "AC791" | "AC791N" | "AC7911B" | "AC7916A" => wl82 = true,
+            "WL83" | "AC792" | "AC792N" | "AC7925B" | "AC7926A" => wl83 = true,
+            _ => {}
+        }
+    }
+    match (wl82, wl83) {
+        (true, false) => ChipProbeResult::detected("jieli-wl82", "jieli-scsi", Some(label)),
+        (false, true) => ChipProbeResult::detected("jieli-wl83", "jieli-scsi", Some(label)),
+        _ => ChipProbeResult::narrowed(&["jieli-wl82", "jieli-wl83"], "jieli-scsi", Some(label)),
     }
 }
 
@@ -251,8 +264,8 @@ pub fn probe_chip(port: Option<&str>) -> ChipProbeResult {
         .filter(|p| !p.is_empty() && *p != "auto");
 
     let Some(port_name) = trimmed else {
-        if let Some((chip_id, detail)) = probe_jieli_chip_fast() {
-            return ChipProbeResult::detected(chip_id, "jieli-scsi", Some(detail));
+        if let Some(label) = probe_jieli_chip_fast() {
+            return classify_jieli(label);
         }
         return ChipProbeResult::not_found(None);
     };
@@ -263,9 +276,6 @@ pub fn probe_chip(port: Option<&str>) -> ChipProbeResult {
     let check = check_port_available(port_name);
     if !check.available {
         if listed_entry.is_none() && check.holders.is_none() {
-            if let Some((chip_id, detail)) = probe_jieli_chip_fast() {
-                return ChipProbeResult::detected(chip_id, "jieli-scsi", Some(detail));
-            }
             return ChipProbeResult::not_found(
                 check
                     .error_message
@@ -301,16 +311,28 @@ pub fn probe_chip(port: Option<&str>) -> ChipProbeResult {
         );
     }
 
-    if let Some((chip_id, detail)) = probe_jieli_chip_fast() {
-        return ChipProbeResult::detected(chip_id, "jieli-scsi", Some(detail));
-    }
-
     ChipProbeResult::not_found(None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recorded_t5ai_id_is_not_unique_to_t3() {
+        let trace = include_str!("plugins/beken/t5ai-write-16k.trace");
+        let response = trace
+            .lines()
+            .find_map(|line| line.strip_prefix("R 0e0c01e0fc0304000144"))
+            .expect("ReadReg response");
+        let id = u32::from_str_radix(response, 16)
+            .expect("register bytes")
+            .swap_bytes();
+        assert_eq!(id, 0x7236_0101);
+        let result = classify_beken_chip_id(id);
+        assert_eq!(result.status, ChipProbeStatus::Narrowed);
+        assert!(result.candidates.iter().any(|id| id == "t5ai"));
+    }
 
     #[test]
     fn maps_supported_esp_chips() {
@@ -323,18 +345,9 @@ mod tests {
 
     #[test]
     fn classifies_beken_chip_ids_and_narrows_shared_silicon() {
-        let t5 = classify_beken_chip_id(0x0072_5800);
-        assert_eq!(t5.status, ChipProbeStatus::Detected);
-        assert_eq!(t5.chip_id.as_deref(), Some("t5ai"));
-
-        let t3 = classify_beken_chip_id(0x7236_0001);
-        assert_eq!(t3.status, ChipProbeStatus::Detected);
-        assert_eq!(t3.chip_id.as_deref(), Some("t3"));
-
-        let t1 = classify_beken_chip_id(0x0000_7238);
-        assert_eq!(t1.status, ChipProbeStatus::Detected);
-        assert_eq!(t1.chip_id.as_deref(), Some("t1"));
-
+        for id in [0x0072_5800, 0x7236_0001, 0x0000_7238] {
+            assert_eq!(classify_beken_chip_id(id).status, ChipProbeStatus::Narrowed);
+        }
         let bk = classify_beken_chip_id(0x7231_0000);
         assert_eq!(bk.status, ChipProbeStatus::Narrowed);
         assert_eq!(bk.candidates, vec!["bk7231n", "t2"]);
@@ -345,11 +358,32 @@ mod tests {
     }
 
     #[test]
+    fn jieli_requires_an_unambiguous_model() {
+        for label in [
+            "",
+            "JIELI (Application Mode - UDISK)",
+            "UBOOT",
+            "Device 83",
+            "WL82 AC792N",
+        ] {
+            let result = classify_jieli(label.into());
+            assert_eq!(result.status, ChipProbeStatus::Narrowed);
+            assert_eq!(result.candidates, ["jieli-wl82", "jieli-wl83"]);
+            assert!(result.chip_id.is_none());
+        }
+        assert_eq!(
+            classify_jieli("JIELI AC791N".into()).chip_id.as_deref(),
+            Some("jieli-wl82")
+        );
+        assert_eq!(
+            classify_jieli("jl wl83".into()).chip_id.as_deref(),
+            Some("jieli-wl83")
+        );
+    }
+
+    #[test]
     fn missing_port_returns_not_found_without_panicking() {
         let res = probe_chip(Some("/dev/tyutool_nonexistent_probe_port_000"));
-        assert!(matches!(
-            res.status,
-            ChipProbeStatus::NotFound | ChipProbeStatus::Detected
-        ));
+        assert!(matches!(res.status, ChipProbeStatus::NotFound));
     }
 }

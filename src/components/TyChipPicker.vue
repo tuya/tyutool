@@ -173,8 +173,21 @@ function openPicker() {
   }
 }
 
+let probeGeneration = 0;
+function invalidateProbe() {
+  probeGeneration++;
+  probing.value = false;
+  probeResult.value = null;
+  probeError.value = "";
+}
+
+watch([() => props.probePort, () => props.modelValue], invalidateProbe, {
+  flush: "sync",
+});
+
 function closePicker(restoreFocus = false) {
   if (!open.value) return;
+  invalidateProbe();
   open.value = false;
   query.value = "";
   if (restoreFocus) {
@@ -202,11 +215,13 @@ function clearQuery() {
 
 async function runDetect() {
   if (probing.value || props.disabled) return;
+  const generation = ++probeGeneration;
   probing.value = true;
   probeResult.value = null;
   probeError.value = "";
   try {
     const res = await probeChipTarget(props.probePort);
+    if (generation !== probeGeneration) return;
     probeResult.value = res;
     if (res.status === "detected" && res.chipId) {
       const detectedItem = itemById.value.get(res.chipId);
@@ -219,10 +234,11 @@ async function runDetect() {
       }
     }
   } catch (err) {
+    if (generation !== probeGeneration) return;
     probeError.value = err instanceof Error ? err.message : String(err);
   } finally {
-    probing.value = false;
-    if (open.value) {
+    if (generation === probeGeneration) probing.value = false;
+    if (generation === probeGeneration && open.value) {
       await nextTick();
       searchInputRef.value?.focus();
     }
@@ -351,6 +367,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  invalidateProbe();
   document.removeEventListener("mousedown", onClickOutside);
   document.removeEventListener("keydown", onGlobalKeydown);
 });

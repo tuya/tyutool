@@ -69,9 +69,8 @@ vi.mock("@/transport/ws-transport", () => ({
 import TyChipPicker from "./TyChipPicker.vue";
 
 async function flush(): Promise<void> {
-  await Promise.resolve();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
   await nextTick();
-  await Promise.resolve();
 }
 
 function mountPicker(propsInit: Record<string, unknown> = {}) {
@@ -296,4 +295,43 @@ describe("TyChipPicker", () => {
       mounted.unmount();
     }
   });
+
+  it.each(["manual", "port", "reopen", "unmount"])(
+    "ignores a late probe after %s",
+    async (change) => {
+      const m = mountPicker({ detectable: true, probePort: "COM4" });
+      let finish!: (result: unknown) => void;
+      probeChipMock.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+      const trigger = m.host.querySelector("button")!;
+      trigger.click();
+      await flush();
+      document.querySelector<HTMLButtonElement>(".ty-chip-detect-btn")!.click();
+      await flush();
+      expect(probeChipMock).toHaveBeenCalledWith("COM4");
+      if (change === "manual") {
+        Array.from(document.querySelectorAll('[role="option"]'))
+          .find(
+            (el) => el.querySelector(".ty-chip-row-name")?.textContent === "T1",
+          )!
+          .dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+        expect(m.modelValue.value).toBe("t1");
+      } else if (change === "port") m.extraProps.value.probePort = "COM5";
+      else if (change === "reopen") {
+        trigger.click();
+        await flush();
+        trigger.click();
+      } else m.unmount();
+      await flush();
+      finish({ status: "detected", chipId: "t3", candidates: [] });
+      await flush();
+      await flush();
+      if (change !== "unmount") m.unmount();
+      expect(m.modelValue.value).toBe(change === "manual" ? "t1" : "t5ai");
+      expect(JSON.stringify(localStorage)).not.toContain("t3");
+    },
+  );
 });
