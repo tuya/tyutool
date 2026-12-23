@@ -131,9 +131,9 @@ jobs:
             | tar xz -C "$HOME/.cargo/bin"
           cross --version
 
-      - name: Install musl-tools
-        if: runner.os == 'Linux' && !matrix.use_cross
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Prepare musl and Linux UAPI headers
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: bash scripts/setup-musl-x86_64.sh
 
       - name: Build
         run: ${{ matrix.use_cross && 'cross' || 'cargo' }} build --release -p tyutool-cli --target ${{ matrix.target }}
