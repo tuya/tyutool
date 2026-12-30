@@ -900,6 +900,8 @@ Values are case-insensitive. Every column matches the GUI's per-chip manifest (`
 
 Beken/T-series operations connect at 115200 before switching to the requested baud. The tool receives and validates the switch acknowledgement at the new baud, falling back to link checks if that acknowledgement is missing or invalid. Passing `-b 115200` keeps the connection at the initial baud and skips this switch.
 
+During the initial handshake and the link check after a baud change, the tool retries unanswered requests. A serial I/O failure such as a disconnected adapter stops the operation and reports the original error. Reconnect the adapter and confirm the port before trying again.
+
 Use the device's flash size when choosing `-s` and `-l`. Beken reads and erases reject out-of-range requests for recognized flash IDs. The GUI's chip-specific erase presets are defined in `src/features/firmware-flash/chip-manifests.ts`.
 
 ## Output modes

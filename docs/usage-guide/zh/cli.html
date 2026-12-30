@@ -118,6 +118,7 @@ tyutool list-ports   # 列出检测到的串口</pre>
       </table>
       <p><strong>示例：</strong></p>
       <pre>tyutool read -d bk7231n -f flash_dump.bin -l 0x200000</pre>
+      <p>读取 T3 时，加上 <code>-b 115200</code> 可以全程使用初始波特率。握手或切换波特率后检查连接时，设备未响应会自动重试。如果串口断开，操作会停止并显示串口错误。请重新连接并核对端口后再试。</p>
 
       <hr>
 

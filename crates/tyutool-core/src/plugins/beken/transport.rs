@@ -402,8 +402,9 @@ impl<'a, T: IoTransport> Transport<'a, T> {
                         // Expected — try again
                         continue;
                     }
-                    Err(ProtocolError::Cancelled) => return Err(ProtocolError::Cancelled),
-                    Err(_) => continue,
+                    Err(ProtocolError::Io(e)) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    // A lost port is not a silent device. Do not probe it again.
+                    Err(e) => return Err(e),
                 }
             }
 
@@ -936,7 +937,7 @@ pub mod mock {
     /// Pre-load responses with `add_response()`; reads return them in order.
     /// Writes are recorded in `sent` for assertion.
     pub struct MockIo {
-        responses: VecDeque<Vec<u8>>,
+        responses: VecDeque<io::Result<Vec<u8>>>,
         current: Vec<u8>,
         pub sent: Vec<Vec<u8>>,
         pub operations: Vec<&'static str>,
@@ -962,14 +963,18 @@ pub mod mock {
 
         /// Enqueue a response that will be returned on the next `read()`.
         pub fn add_response(&mut self, data: Vec<u8>) {
-            self.responses.push_back(data);
+            self.responses.push_back(Ok(data));
+        }
+
+        pub fn add_read_error(&mut self, kind: io::ErrorKind) {
+            self.responses.push_back(Err(kind.into()));
         }
 
         /// Add N empty responses (simulate silence / timeout).
         #[allow(dead_code)]
         pub fn add_silence(&mut self, count: usize) {
             for _ in 0..count {
-                self.responses.push_back(Vec::new());
+                self.add_response(Vec::new());
             }
         }
     }
@@ -997,6 +1002,7 @@ pub mod mock {
             }
             // Get next response
             if let Some(resp) = self.responses.pop_front() {
+                let resp = resp?;
                 if resp.is_empty() {
                     // Simulate timeout
                     return Err(io::Error::new(io::ErrorKind::TimedOut, "mock timeout"));
@@ -1137,7 +1143,8 @@ mod tests {
     #[test]
     fn handshake_succeeds_after_retries() {
         let mut mock = MockIo::new();
-        // 2 timeouts, then success
+        // Temporary read interruptions and silence still allow another attempt.
+        mock.add_read_error(io::ErrorKind::Interrupted);
         mock.add_silence(2);
         mock.add_response(vec![0x04, 0x0e, 0x05, 0x01, 0xe0, 0xfc, 0x01, 0x00]);
 
