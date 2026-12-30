@@ -26,13 +26,13 @@
   <div class="layout">
     <main class="content">
       <h1>Firmware Flash</h1>
-      <p class="lead">This page is the complete reference for the <strong>Firmware Flash</strong> page: the connection bar, the four tabs (Flash / Erase / Read / Authorize), the chip manifest table, multi-segment flashing, erase presets, and the progress &amp; log aside.</p>
+      <p class="lead">This guide covers the <strong>Firmware Flash</strong> connection bar, operation tabs, chip list, multi-segment flashing, erase presets, progress and logs.</p>
 
       <h2 id="overview">1. Page overview</h2>
       <p>When you open the <strong>Firmware Flash</strong> page, the interface is built from three parts:</p>
       <ul>
         <li><strong>Top connection bar</strong>: pick the serial port, baud rate, and chip model, plus a status indicator.</li>
-        <li><strong>Left/center operations card</strong>: four tabs — Flash, Erase, Read, Authorize.</li>
+        <li>The <strong>operations panel</strong> includes Flash, Erase and Authorize. The Read tab appears for chips that support reading flash.</li>
         <li><strong>Right-side progress &amp; log</strong>: live per-phase progress and a scrolling log.</li>
       </ul>
       <figure class="shot">
@@ -158,8 +158,8 @@
       </ul>
       <p>If the target file <strong>already exists</strong>, a dialog asks you to choose: <strong>Overwrite</strong> or <strong>Append-timestamp</strong> (appends a timestamp suffix to the filename so the old file is not clobbered).</p>
       <div class="callout note">
-        <span class="title">Some chips do not support reading</span>
-        Reading is not supported on every chip; when a chip does not support it, tyutool shows a clear message.
+        <span class="title">When the Read tab is hidden</span>
+        GD32VW553 and GD32H77X do not support standalone flash reads. If you switch to either chip or restore a project saved on the Read tab, the app returns to Flash without starting a job. Read auth remains available under Authorize.
       </div>
       <figure class="shot">
         <img src="../assets/images/flash-read-tab.png" alt="Read tab: save directory, filename, start/end addresses" loading="lazy">

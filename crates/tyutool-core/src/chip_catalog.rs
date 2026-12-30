@@ -95,6 +95,8 @@ pub struct ChipCapabilities {
     /// Optional device-data boundary start when not already covered by `erase_presets.auth_info` (e.g. T1).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reserved_data_start: Option<String>,
+    // Standalone flash dumps are independent of write verification and UART authorization.
+    pub supports_flash_read: bool,
 }
 
 impl Default for ChipCapabilities {
@@ -106,6 +108,7 @@ impl Default for ChipCapabilities {
             sector_aligned_start: false,
             packaged_image: false,
             reserved_data_start: None,
+            supports_flash_read: true,
         }
     }
 }
@@ -292,6 +295,7 @@ pub fn chip_catalog() -> Vec<ChipDescriptor> {
             default_log_baud_rate: 115_200,
             erase_presets: ChipErasePresets::default(),
             capabilities: ChipCapabilities {
+                supports_flash_read: false,
                 single_segment_only: true,
                 packaged_image: true,
                 ..ChipCapabilities::default()
@@ -315,6 +319,7 @@ pub fn chip_catalog() -> Vec<ChipDescriptor> {
                 ..Default::default()
             },
             capabilities: ChipCapabilities {
+                supports_flash_read: false,
                 single_segment_only: true,
                 xip_base_addr: Some("0x08000000".into()),
                 ..ChipCapabilities::default()

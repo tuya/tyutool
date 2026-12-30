@@ -39,7 +39,8 @@ export const CHIP_CATALOG: readonly ChipDescriptor[] = [
       "eraseRequires4kAlignment": true,
       "singleSegmentOnly": false,
       "sectorAlignedStart": false,
-      "packagedImage": false
+      "packagedImage": false,
+      "supportsFlashRead": true
     }
   },
   {
@@ -70,7 +71,8 @@ export const CHIP_CATALOG: readonly ChipDescriptor[] = [
       "eraseRequires4kAlignment": true,
       "singleSegmentOnly": false,
       "sectorAlignedStart": false,
-      "packagedImage": false
+      "packagedImage": false,
+      "supportsFlashRead": true
     }
   },
   {
@@ -103,7 +105,8 @@ export const CHIP_CATALOG: readonly ChipDescriptor[] = [
       "eraseRequires4kAlignment": true,
       "singleSegmentOnly": false,
       "sectorAlignedStart": false,
-      "packagedImage": false
+      "packagedImage": false,
+      "supportsFlashRead": true
     }
   },
   {
@@ -136,7 +139,8 @@ export const CHIP_CATALOG: readonly ChipDescriptor[] = [
       "eraseRequires4kAlignment": true,
       "singleSegmentOnly": false,
       "sectorAlignedStart": false,
-      "packagedImage": false
+      "packagedImage": false,
+      "supportsFlashRead": true
     }
   },
   {
@@ -169,7 +173,8 @@ export const CHIP_CATALOG: readonly ChipDescriptor[] = [
       "eraseRequires4kAlignment": true,
       "singleSegmentOnly": false,
       "sectorAlignedStart": false,
-      "packagedImage": false
+      "packagedImage": false,
+      "supportsFlashRead": true
     }
   },
   {
@@ -202,7 +207,8 @@ export const CHIP_CATALOG: readonly ChipDescriptor[] = [
       "eraseRequires4kAlignment": true,
       "singleSegmentOnly": false,
       "sectorAlignedStart": false,
-      "packagedImage": false
+      "packagedImage": false,
+      "supportsFlashRead": true
     }
   },
   {
@@ -227,7 +233,8 @@ export const CHIP_CATALOG: readonly ChipDescriptor[] = [
       "eraseRequires4kAlignment": true,
       "singleSegmentOnly": true,
       "sectorAlignedStart": false,
-      "packagedImage": true
+      "packagedImage": true,
+      "supportsFlashRead": false
     }
   },
   {
@@ -259,7 +266,8 @@ export const CHIP_CATALOG: readonly ChipDescriptor[] = [
       "singleSegmentOnly": true,
       "xipBaseAddr": "0x08000000",
       "sectorAlignedStart": false,
-      "packagedImage": false
+      "packagedImage": false,
+      "supportsFlashRead": false
     }
   },
   {
@@ -294,7 +302,8 @@ export const CHIP_CATALOG: readonly ChipDescriptor[] = [
       "eraseRequires4kAlignment": true,
       "singleSegmentOnly": false,
       "sectorAlignedStart": false,
-      "packagedImage": true
+      "packagedImage": true,
+      "supportsFlashRead": true
     }
   },
   {
@@ -328,7 +337,8 @@ export const CHIP_CATALOG: readonly ChipDescriptor[] = [
       "eraseRequires4kAlignment": true,
       "singleSegmentOnly": false,
       "sectorAlignedStart": false,
-      "packagedImage": true
+      "packagedImage": true,
+      "supportsFlashRead": true
     }
   },
   {
@@ -359,7 +369,8 @@ export const CHIP_CATALOG: readonly ChipDescriptor[] = [
       "eraseRequires4kAlignment": true,
       "singleSegmentOnly": false,
       "sectorAlignedStart": false,
-      "packagedImage": false
+      "packagedImage": false,
+      "supportsFlashRead": true
     }
   },
   {
@@ -394,7 +405,8 @@ export const CHIP_CATALOG: readonly ChipDescriptor[] = [
       "singleSegmentOnly": false,
       "xipBaseAddr": "0x08000000",
       "sectorAlignedStart": true,
-      "packagedImage": false
+      "packagedImage": false,
+      "supportsFlashRead": true
     }
   },
   {
@@ -430,7 +442,8 @@ export const CHIP_CATALOG: readonly ChipDescriptor[] = [
       "singleSegmentOnly": false,
       "sectorAlignedStart": false,
       "packagedImage": false,
-      "reservedDataStart": "0x001D8000"
+      "reservedDataStart": "0x001D8000",
+      "supportsFlashRead": true
     }
   },
   {
@@ -465,7 +478,8 @@ export const CHIP_CATALOG: readonly ChipDescriptor[] = [
       "eraseRequires4kAlignment": true,
       "singleSegmentOnly": false,
       "sectorAlignedStart": false,
-      "packagedImage": false
+      "packagedImage": false,
+      "supportsFlashRead": true
     }
   },
   {
@@ -503,7 +517,8 @@ export const CHIP_CATALOG: readonly ChipDescriptor[] = [
       "eraseRequires4kAlignment": true,
       "singleSegmentOnly": false,
       "sectorAlignedStart": false,
-      "packagedImage": false
+      "packagedImage": false,
+      "supportsFlashRead": true
     }
   },
   {
@@ -541,7 +556,8 @@ export const CHIP_CATALOG: readonly ChipDescriptor[] = [
       "eraseRequires4kAlignment": true,
       "singleSegmentOnly": false,
       "sectorAlignedStart": false,
-      "packagedImage": false
+      "packagedImage": false,
+      "supportsFlashRead": true
     }
   },
   {
@@ -575,7 +591,8 @@ export const CHIP_CATALOG: readonly ChipDescriptor[] = [
       "eraseRequires4kAlignment": true,
       "singleSegmentOnly": false,
       "sectorAlignedStart": false,
-      "packagedImage": false
+      "packagedImage": false,
+      "supportsFlashRead": true
     }
   }
 ];

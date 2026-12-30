@@ -324,6 +324,7 @@ const credentialErrors = computed(() =>
 
           <!-- 读取 Tab -->
           <div
+            v-if="ctx.supportsFlashRead"
             v-show="ctx.activeTab === 'read'"
             :id="`${tabId}-read-panel`"
             :aria-labelledby="`${tabId}-read`"

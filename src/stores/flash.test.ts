@@ -636,6 +636,45 @@ describe("flash store", () => {
   // ── computed: tabList ───────────────────────────────────────────
 
   describe("tabList", () => {
+    it.each(["gd32vw553", "gd32h77x"])(
+      "hides unsupported flash reads on %s and leaves authorization available",
+      async (chip) => {
+        const store = useFlashStore();
+        store.activeTab = "read";
+        await nextTick();
+        store.selectChip(chip);
+        store.selectedSerialPort = "COM9";
+        store.readDir = "/tmp";
+        await nextTick();
+        expect(store.tabList.map((tab) => tab.id)).toEqual([
+          "flash",
+          "erase",
+          "authorize",
+        ]);
+        expect(store.activeTab).toBe("flash");
+        expect(store.canRead).toBe(false);
+        expect(store.canReadAuth).toBe(true);
+        await store.startOperation("read");
+        expect(store.flashPhase).toBe("error");
+        expect(store.flashMessage).toBe(store.operationDisabledReasons.read);
+      },
+    );
+
+    it("restores an unavailable read tab to flash without losing saved fields", async () => {
+      const store = useFlashStore();
+      await store.loadWorkspace({
+        ...store.buildWorkspaceSnapshot(),
+        selectedChipId: "gd32vw553",
+        activeTab: "read",
+        readFileName: "previous.bin",
+      });
+      expect(store.activeTab).toBe("flash");
+      expect(store.readFileName).toBe("previous.bin");
+      store.activeTab = "read";
+      await nextTick();
+      expect(store.activeTab).toBe("flash");
+    });
+
     it("has 4 tabs including authorize for ESP chips (UART-only)", () => {
       const store = useFlashStore();
       store.selectedChipId = "esp32";

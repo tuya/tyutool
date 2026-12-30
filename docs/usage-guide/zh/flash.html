@@ -26,13 +26,13 @@
   <div class="layout">
     <main class="content">
       <h1>固件烧录</h1>
-      <p class="lead">本页是<strong>固件烧录页</strong>的完整参考：连接栏、Flash / Erase / Read / Authorize 四个标签、芯片清单表、多段烧录、擦除预设，以及右侧的进度与日志。</p>
+      <p class="lead">本页介绍<strong>固件烧录页</strong>的连接栏、操作标签、芯片清单、多段烧录、擦除预设，以及右侧的进度与日志。</p>
 
       <h2 id="overview">1. 页面总览</h2>
       <p>打开<strong>固件烧录页</strong>后，整个界面由三部分组成：</p>
       <ul>
         <li><strong>顶部连接栏</strong>：选择串口、波特率、芯片型号，并显示连接状态。</li>
-        <li><strong>左侧/中部操作卡片</strong>：四个标签 —— Flash（烧录）、Erase（擦除）、Read（读取）、Authorize（授权）。</li>
+        <li><strong>左侧操作区</strong>包含烧录、擦除和授权标签。支持读取 Flash 的芯片还会显示“读取”标签。</li>
         <li><strong>右侧进度与日志</strong>：实时显示当前操作的分阶段进度和滚动日志。</li>
       </ul>
       <figure class="shot">
@@ -158,8 +158,8 @@
       </ul>
       <p>如果目标文件<strong>已存在</strong>，会弹出对话框让你选择：<strong>覆盖（Overwrite）</strong> 还是 <strong>追加时间戳（Append-timestamp）</strong>（即文件名后自动加上时间后缀，避免覆盖旧文件）。</p>
       <div class="callout note">
-        <span class="title">部分芯片不支持读取</span>
-        并非所有芯片都支持读取操作；对不支持的芯片执行读取时，tyutool 会给出明确提示。
+        <span class="title">找不到“读取”标签时</span>
+        GD32VW553 和 GD32H77X 不支持单独读取 Flash，因此会隐藏“读取”标签。如果切换芯片或恢复项目时原本停在“读取”页，界面会回到“烧录”页，不会自动执行烧录。“授权”页的“读取授权”仍可使用。
       </div>
       <figure class="shot">
         <img src="../assets/images/flash-read-tab.png" alt="Read 标签：保存目录、文件名、起止地址" loading="lazy">

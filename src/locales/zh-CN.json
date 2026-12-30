@@ -446,6 +446,7 @@
     "selectPortFirst": "请先选择串口。",
     "operationInProgress": "操作正在进行，请等待完成或取消当前操作。",
     "authorizationOnlyChip": "此芯片选项仅支持授权。",
+    "readUnsupported": "当前芯片不支持读取 Flash。",
     "asideAria": "状态与日志",
     "clearResult": "清除结果",
     "progress": "进度",

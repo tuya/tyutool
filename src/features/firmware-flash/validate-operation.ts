@@ -71,6 +71,14 @@ export function validateOperation(
   kind: OpKind,
   input: ValidateOperationInput,
 ): ValidationFailure | null {
+  if (
+    kind === "read" &&
+    input.selectedChipId &&
+    !chipManifest(input.selectedChipId).supportsFlashRead
+  ) {
+    const message = t("flash.readUnsupported");
+    return { message, logLine: message };
+  }
   if (kind === "flash") {
     if (
       input.selectedChipId === "gd32h77x" &&
