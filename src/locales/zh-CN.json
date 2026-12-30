@@ -852,6 +852,7 @@
       "rebootTargetConfirm": "确认",
       "portUnavailable": "当前不可用",
       "rememberedUnavailable": "记住的端口 {port} 当前不可用，请连接设备或选择可用端口。",
+      "adapterChanged": "正在等待原串口适配器重新连接到 {port}。如需使用其他设备，请关闭自动重连后手动打开串口。",
       "noDevicesHint": "未发现串口设备，请连接设备后刷新端口。",
       "portsFailed": "获取串口失败：{msg}"
     },

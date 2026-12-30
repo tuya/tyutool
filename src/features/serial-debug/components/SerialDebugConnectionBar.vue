@@ -185,6 +185,8 @@ const portFeedback = computed(() => {
     return t("serialDebug.conn.portsFailed", { msg: portsError.value });
   if (showNoPorts.value) return "";
   if (devices.mismatch("debug", s.port)) return t("devices.mismatch");
+  if (selectedPortAvailable.value && s.retryAdapterMismatch)
+    return t("serialDebug.conn.adapterChanged", { port: s.port });
   return s.port && !selectedPortAvailable.value
     ? t("serialDebug.conn.rememberedUnavailable", { port: s.port })
     : "";
@@ -194,6 +196,7 @@ const canOpen = computed(
     !s.opening &&
     !portsLoading.value &&
     !portsError.value &&
+    !s.retryAdapterMismatch &&
     !devices.mismatch("debug", s.port) &&
     selectedPortAvailable.value &&
     baudRateValid.value &&

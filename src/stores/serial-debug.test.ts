@@ -2377,6 +2377,46 @@ describe("useSerialDebugStore open/close/send lifecycle", () => {
     expect(s.lines[s.lines.length - 1].direction).toBe("sys");
   });
 
+  it("rechecks the USB adapter after a retry has claimed the port", async () => {
+    const { serialPortDiscovery } =
+      await import("@/features/serial-port-indicators/discovery");
+    const { useSerialDevicesStore } = await import("./serial-devices");
+    const { usePortManagerStore } = await import("./port-manager");
+    const devices = useSerialDevicesStore();
+    const pm = usePortManagerStore();
+    const original = { path: "COM7", usbVid: 123, usbPid: 456 };
+    devices.scan([original]);
+    const s = useSerialDebugStore();
+    s.port = original.path;
+    s.autoReconnect = true;
+    await s.openPort();
+    cfg.emitDisconnect("unplugged");
+    await vi.waitFor(() => expect(s.retryPort).toBe(original.path));
+    expect(s.retryAdapterMismatch).toBe(false);
+
+    const scan = vi
+      .spyOn(serialPortDiscovery, "listPorts")
+      .mockImplementationOnce(async () => {
+        const rows = [{ ...original, usbPid: 789 }];
+        devices.scan(rows);
+        return rows;
+      });
+    try {
+      await s.openPort();
+      expect(scan).toHaveBeenCalledOnce();
+      expect(s.retryAdapterMismatch).toBe(true);
+      expect(cfg.state.opened).toBe(false);
+      expect(pm.currentOwner(original.path)).toBeNull();
+    } finally {
+      scan.mockRestore();
+    }
+    s.autoReconnect = false;
+    expect(s.retryPort).toBe("");
+    await s.openPort();
+    expect(cfg.state.opened).toBe(true);
+    await s.closePort();
+  });
+
   it("send is a no-op when the port is not open", async () => {
     const s = useSerialDebugStore();
     s.sendInput = "AT";

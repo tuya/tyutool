@@ -51,11 +51,24 @@ export const useSerialDevicesStore = defineStore("serial-devices", () => {
   function choose(slot: Slot, path: string) {
     bindings.value[slot] = keys.value.get(path);
   }
+  // Compare two observations of the same port. USB metadata can disprove a
+  // match without a stable serial number, but must never be used to select
+  // or persist a device.
+  function adapterIdentity(path: string) {
+    const key = keys.value.get(path);
+    if (key) return key;
+    const row = rows.value.find((device) => device.path === path);
+    return (
+      row &&
+      JSON.stringify([row.usbVid, row.usbPid, row.usbSerial, row.usbInterface])
+    );
+  }
   return {
     rows,
     keys,
     bindings,
     scan,
+    adapterIdentity,
     resolve,
     mismatch,
     choose,
