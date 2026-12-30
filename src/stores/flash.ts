@@ -578,6 +578,7 @@ export const useFlashStore = defineStore("flash", () => {
 
   const {
     serialPortOptions,
+    portRevision,
     portsRefreshing,
     portsRefreshError,
     portsScanned,
@@ -690,6 +691,46 @@ export const useFlashStore = defineStore("flash", () => {
     };
   }
 
+  // Like flashPlan, the snapshot is valid only while its inputs stay unchanged.
+  // A rescan replaces the device map, so track the selected adapter key separately.
+  const devices = useSerialDevicesStore();
+  const selectedAdapter = computed(() => {
+    const port = selectedSerialPort.value;
+    const key = devices.keys.get(port);
+    if (key) return key;
+    // USB metadata can disprove a match even when there is no stable serial
+    // number. Never use this fallback to select or remember a device.
+    const row = devices.rows.find((device) => device.path === port);
+    return (
+      row &&
+      JSON.stringify([row.usbVid, row.usbPid, row.usbSerial, row.usbInterface])
+    );
+  });
+  const eraseTarget = computed(() => ({
+    job: buildFlashJob("erase"),
+    revision: portRevision.value,
+    adapter: selectedAdapter.value,
+  }));
+  type EraseTarget = typeof eraseTarget.value;
+
+  function jobForDispatch(
+    kind: OpKind,
+    confirmed: EraseTarget | null,
+  ): FlashJobPayload {
+    if (kind !== "erase") return buildFlashJob(kind);
+    if (
+      !confirmed ||
+      confirmed !== eraseTarget.value ||
+      runningOp.value !== "erase" ||
+      !connected.value ||
+      projectPortMissing.value ||
+      usePortManagerStore().currentOwner(confirmed.job.port) !== "flash"
+    ) {
+      throw new Error(t("flash.err.eraseTargetChanged"));
+    }
+    return confirmed.job;
+  }
+
   async function checkDesktopFirmware(plan: ReturnType<typeof planFlash>) {
     for (const [index, seg] of operationSegments.value.entries()) {
       const current = await inspectFirmware(seg.firmwarePath, null).catch(
@@ -710,12 +751,13 @@ export const useFlashStore = defineStore("flash", () => {
     kind: OpKind,
     plan: ReturnType<typeof planFlash> | null,
     port: string,
+    confirmed: EraseTarget | null,
   ): Promise<void> {
     await ensureFlashListener();
     const { invoke } = await import("@tauri-apps/api/core");
     // Serial debug can take time to flush and close. Recheck after the
     // handoff, then dispatch without another await.
-    if (needsDeviceScan()) await verifyDevice(kind);
+    if (needsDeviceScan(kind)) await verifyDevice(kind);
     if (plan) {
       const error = await checkDesktopFirmware(plan);
       if (runningOp.value !== kind) return;
@@ -731,21 +773,22 @@ export const useFlashStore = defineStore("flash", () => {
         throw new Error(t("flash.err.portUnavailable"));
       }
     }
-    const job = buildFlashJob(kind);
+    const job = jobForDispatch(kind, confirmed);
     await invoke("flash_run", { job });
   }
 
-  function needsDeviceScan() {
+  function needsDeviceScan(kind: OpKind) {
     return (
-      projectMode.value &&
-      devices.bindings.flash &&
+      (kind === "erase" || (projectMode.value && devices.bindings.flash)) &&
       selectedSerialPort.value !== "auto"
     );
   }
   async function verifyDevice(kind: OpKind) {
     const selected = selectedSerialPort.value;
     serialPortDiscovery.invalidate();
-    await serialPortDiscovery.listPorts();
+    const ports = await serialPortDiscovery.listPorts();
+    if (kind === "erase" && !ports.some((row) => row.path === selected))
+      throw new Error(t("flash.err.eraseTargetChanged"));
     if (
       runningOp.value !== kind ||
       selectedSerialPort.value !== selected ||
@@ -753,9 +796,12 @@ export const useFlashStore = defineStore("flash", () => {
     )
       throw Error(t("devices.mismatch"));
   }
-  async function startOperationWs(kind: OpKind): Promise<void> {
-    if (needsDeviceScan()) await verifyDevice(kind);
-    const job = buildFlashJob(kind);
+  async function startOperationWs(
+    kind: OpKind,
+    confirmed: EraseTarget | null,
+  ): Promise<void> {
+    if (needsDeviceScan(kind)) await verifyDevice(kind);
+    const job = jobForDispatch(kind, confirmed);
 
     // For flash mode, send all File objects; server decodes and uses temp paths
     const filesToUpload =
@@ -825,7 +871,6 @@ export const useFlashStore = defineStore("flash", () => {
     appendLog(t("flash.err.withMsg", { msg: message }));
   }
 
-  const devices = useSerialDevicesStore();
   const projectPortMissing = computed(
     () =>
       projectMode.value &&
@@ -838,8 +883,11 @@ export const useFlashStore = defineStore("flash", () => {
           ))),
   );
 
+  // Leave the opener enabled so Escape can restore keyboard focus to it.
+  let confirmingErase = false;
+
   async function startOperation(kind: OpKind): Promise<void> {
-    if (busy.value) return;
+    if (busy.value || confirmingErase) return;
 
     if (projectPortMissing.value)
       return rejectPlan(t("flash.err.portUnavailable"));
@@ -884,13 +932,20 @@ export const useFlashStore = defineStore("flash", () => {
     }
 
     // ── 2. Erase confirmation dialog ───────────────────────────────
+    let confirmedErase: EraseTarget | null = null;
     if (kind === "erase") {
+      const target = eraseTarget.value;
+      const port =
+        target.job.port === "auto"
+          ? t("flash.confirm.usbAuto")
+          : target.job.port;
       const start = formatAddrHex(eraseStartAddr.value);
       const end = formatAddrHex(eraseEndAddr.value);
       const chip = selectedChipLabel.value;
 
-      let confirmMsg = t("flash.confirm.eraseBody", { chip, start, end });
+      let confirmMsg = t("flash.confirm.eraseBody", { chip, port, start, end });
       let okLabel = t("flash.confirm.eraseOk");
+      let aligned: { alignedStart: string; alignedEnd: string } | undefined;
 
       if (chipManifest(selectedChipId.value).eraseRequires4KAlignment) {
         const sa = parseHexAddr(eraseStartAddr.value);
@@ -902,53 +957,55 @@ export const useFlashStore = defineStore("flash", () => {
         ) {
           const { alignedStart, alignedEndExclusive } =
             alignedExclusiveEraseRange4K(sa, ea);
+          aligned = {
+            alignedStart: formatBigIntAddrHex(alignedStart),
+            alignedEnd: formatBigIntAddrHex(alignedEndExclusive),
+          };
           confirmMsg = t("flash.confirm.eraseBodyMisaligned4k", {
             chip,
+            port,
             start,
             end,
             sectorHex: "0x1000",
-            alignedStart: formatBigIntAddrHex(alignedStart),
-            alignedEnd: formatBigIntAddrHex(alignedEndExclusive),
+            ...aligned,
           });
           okLabel = t("flash.confirm.eraseOkAlign");
         }
       }
 
-      const confirmed = await showConfirmDialog({
-        title: t("flash.confirm.eraseTitle"),
-        message: confirmMsg,
-        kind: "warning",
-        okLabel,
-        cancelLabel: t("flash.confirm.eraseCancel"),
-      });
-
-      if (!confirmed) {
-        appendLog(t("flash.log.eraseCancelled"));
-        return;
-      }
-
-      if (chipManifest(selectedChipId.value).eraseRequires4KAlignment) {
-        const sa = parseHexAddr(eraseStartAddr.value);
-        const ea = parseHexAddr(eraseEndAddr.value);
-        if (
-          sa !== null &&
-          ea !== null &&
-          exclusiveEraseRangeNeeds4KAlignment(sa, ea)
-        ) {
-          const { alignedStart, alignedEndExclusive } =
-            alignedExclusiveEraseRange4K(sa, ea);
-          eraseStartAddr.value = formatBigIntAddrHex(alignedStart);
-          eraseEndAddr.value = formatBigIntAddrHex(alignedEndExclusive);
-          appendLog(
-            t("flash.log.eraseRangeAligned", {
-              fromStart: start,
-              fromEnd: end,
-              toStart: eraseStartAddr.value,
-              toEnd: eraseEndAddr.value,
-            }),
-          );
+      confirmingErase = true;
+      try {
+        const confirmed = await showConfirmDialog({
+          title: t("flash.confirm.eraseTitle"),
+          message: confirmMsg,
+          kind: "warning",
+          okLabel,
+          cancelLabel: t("flash.confirm.eraseCancel"),
+        });
+        if (!confirmed) {
+          appendLog(t("flash.log.eraseCancelled"));
+          return;
         }
+        if (target !== eraseTarget.value || projectPortMissing.value) {
+          return rejectPlan(t("flash.err.eraseTargetChanged"));
+        }
+      } finally {
+        confirmingErase = false;
       }
+
+      if (aligned) {
+        eraseStartAddr.value = aligned.alignedStart;
+        eraseEndAddr.value = aligned.alignedEnd;
+        appendLog(
+          t("flash.log.eraseRangeAligned", {
+            fromStart: start,
+            fromEnd: end,
+            toStart: aligned.alignedStart,
+            toEnd: aligned.alignedEnd,
+          }),
+        );
+      }
+      confirmedErase = aligned ? eraseTarget.value : target;
     }
 
     // ── 3. Read file existence check ───────────────────────────────
@@ -1112,7 +1169,7 @@ export const useFlashStore = defineStore("flash", () => {
     if (isTauriRuntime()) {
       try {
         startingOperation.value = true;
-        await startOperationTauri(kind, plan, operationPort);
+        await startOperationTauri(kind, plan, operationPort, confirmedErase);
       } catch (e) {
         // Done already reduced the outcome and released the port.
         if (operationResult.value !== null) return;
@@ -1138,7 +1195,7 @@ export const useFlashStore = defineStore("flash", () => {
       }
     } else {
       try {
-        await startOperationWs(kind);
+        await startOperationWs(kind, confirmedErase);
       } catch (e) {
         // A terminal event is followed by rejection for errors and cancellation.
         if (operationResult.value !== null) return;

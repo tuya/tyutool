@@ -515,6 +515,7 @@
       "checksumLog": "错误：校验和与设备报告不一致。",
       "portAccessDenied": "无法打开串口：系统拒绝访问。通常是该串口已被其他程序占用（例如 tyutool 的串口调试）或当前权限不足。请关闭占用串口的程序后重试。",
       "portUnavailable": "串口不可用，请检查设备连接或释放串口。",
+      "eraseTargetChanged": "擦除已停止。设备连接或擦除设置有变化，请核对端口、芯片和地址范围后重新确认。",
       "baudSwitchFailed": "切换到所选波特率后设备失去响应。设备在芯片的 BootROM 波特率下是有应答的，说明连接正常、本次也未向设备写入任何数据，只是链路在该速率下撑不住。请降低波特率后重试（过长或无屏蔽的 USB 转串口线无法支持最高速率）。",
       "handshakeNoResponse": "设备未进入下载模式：芯片无响应，未写入任何数据。请确认串口选对（USB 转串口常虚拟出两个）、芯片型号与开发板一致，重新上电后重试。"
     },
@@ -531,8 +532,9 @@
     },
     "confirm": {
       "eraseTitle": "确认擦除",
-      "eraseBody": "即将擦除芯片 {chip}，范围 {start} – {end}。\n\n此操作不可逆，数据将被永久销毁。\n\n是否继续？",
-      "eraseBodyMisaligned4k": "芯片 {chip}：范围 {start} – {end} 须按 {sectorHex}（4 KiB）对齐。\n\n将擦除：{alignedStart} – {alignedEnd}（右端不含）。\n\n此操作不可逆，是否继续？",
+      "usbAuto": "USB 自动选择",
+      "eraseBody": "即将擦除 {port} 上的 {chip}，范围 {start} – {end}。\n\n此操作不可逆，范围内的数据将被永久删除。\n\n是否继续？",
+      "eraseBodyMisaligned4k": "{port} 上的 {chip} 需要按 {sectorHex}（4 KiB）对齐。\n\n所选范围为 {start} – {end}。\n实际擦除范围为 {alignedStart} – {alignedEnd}（不含结束地址）。\n\n此操作不可逆，是否继续？",
       "eraseOk": "擦除",
       "eraseOkAlign": "对齐并擦除",
       "eraseCancel": "取消",
