@@ -116,6 +116,34 @@ async function openWorkflow(
   return state;
 }
 
+test("an unplugged erase target requires a new confirmation for the replacement port", async ({
+  page,
+}) => {
+  const state = await openWorkflow(page, "/flash", "en", "light", {
+    activeTab: "erase",
+    eraseStartAddr: "0x00000000",
+    eraseEndAddr: "0x00001000",
+  });
+  const port = page.locator("#serial-port");
+  const start = page.getByRole("button", { name: "Start erase" });
+  const dialog = page.getByRole("alertdialog");
+  const confirm = dialog.getByRole("button", { name: "Erase", exact: true });
+  await expect(port).toContainText("MOCK_PORT_1");
+  await start.click();
+  await expect(dialog).toContainText("MOCK_PORT_1");
+  state.ports = ["COM3"];
+  state.deviceChanged();
+  await confirm.click();
+  await expect(port).toContainText("COM3");
+  await expect(page.getByText(/Erase stopped\./).first()).toBeVisible();
+  expect(state.jobs).toBe(0);
+
+  await start.click();
+  await expect(dialog).toContainText("COM3");
+  await confirm.click();
+  await expect.poll(() => state.jobs).toBe(1);
+});
+
 test("a disconnected read unlocks the UI and permits a fresh read", async ({
   page,
 }) => {

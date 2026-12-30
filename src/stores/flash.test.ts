@@ -101,6 +101,9 @@ vi.mock("@/composables/confirmDialog", () => ({
 // Now import store (it will see the mocked isTauriRuntime)
 import { useFlashStore } from "./flash";
 import { useSerialDebugStore } from "./serial-debug";
+import { usePortManagerStore } from "./port-manager";
+import { useSerialDevicesStore } from "./serial-devices";
+import { serialPortDiscovery } from "@/features/serial-port-indicators/discovery";
 import { wsTransport } from "@/transport/ws-transport";
 import { showConfirmDialog } from "@/composables/confirmDialog";
 import {
@@ -1452,6 +1455,107 @@ describe("flash store", () => {
   describe("startOperation erase confirmation", () => {
     afterEach(() => vi.restoreAllMocks());
 
+    describe.each([true, false])("Tauri=%s", (desktop) => {
+      it.each([
+        "hotplug",
+        "replug",
+        "removed",
+        "replaced",
+        "changed PID without serial",
+        "chip",
+        "range",
+        "handoff",
+        "unchanged",
+      ] as const)("erases only the confirmed target (%s)", async (scenario) => {
+        vi.useFakeTimers();
+        const core = await import("@tauri-apps/api/core");
+        const invoke = vi
+          .mocked(core.invoke)
+          .mockResolvedValue({ available: true });
+        vi.mocked(isTauriRuntime).mockReturnValue(desktop);
+        let changed!: () => void;
+        vi.spyOn(serialPortDiscovery, "subscribe").mockImplementation(
+          (callback) => {
+            changed = callback;
+            return () => {};
+          },
+        );
+        const devices = useSerialDevicesStore();
+        const adapter = {
+          path: "COM4",
+          usbVid: 123,
+          usbPid: 456,
+          usbSerial:
+            scenario === "changed PID without serial" ? "" : "device-A",
+        };
+        let rows = [{ path: "COM3" }, adapter];
+        vi.spyOn(serialPortDiscovery, "listPorts").mockImplementation(
+          async () => {
+            devices.scan(rows);
+            return rows;
+          },
+        );
+        const store = useFlashStore();
+        const pm = usePortManagerStore();
+        try {
+          store.selectedSerialPort = "COM4";
+          store.eraseStartAddr = "0x0";
+          store.eraseEndAddr = "0x1000";
+          await store.refreshDevice();
+          if (scenario === "handoff") {
+            await pm.acquire({
+              id: "serial-debug",
+              port: "COM4",
+              onReleaseRequest: async () => true,
+              onReleased: () => {
+                store.selectedSerialPort = "COM3";
+              },
+            });
+          }
+          vi.mocked(showConfirmDialog).mockImplementationOnce(async () => {
+            if (scenario === "hotplug" || scenario === "removed") {
+              rows = [{ path: "COM3" }];
+              if (scenario === "hotplug") {
+                changed();
+                await store.refreshDevice();
+              }
+            }
+            if (scenario === "replug") changed();
+            if (scenario === "replaced")
+              rows = [{ ...adapter, usbSerial: "device-B" }];
+            if (scenario === "changed PID without serial")
+              rows = [{ ...adapter, usbPid: 789 }];
+            if (scenario === "chip") store.selectChip("t1");
+            if (scenario === "range") store.eraseEndAddr = "0x2000";
+            return true;
+          });
+          await store.startOperation("erase");
+          const jobs = desktop
+            ? invoke.mock.calls
+                .filter(([cmd]) => cmd === "flash_run")
+                .map(([, args]) => (args as { job: unknown }).job)
+            : vi.mocked(wsTransport.runJob).mock.calls.map(([job]) => job);
+          if (scenario === "unchanged") {
+            expect(jobs).toEqual([
+              expect.objectContaining({ mode: "erase", port: "COM4" }),
+            ]);
+          } else {
+            expect(jobs).toEqual([]);
+            expect(store.flashPhase).toBe("error");
+            expect(store.busy).toBe(false);
+            expect(pm.hasClaims()).toBe(false);
+          }
+          expect(
+            vi.mocked(showConfirmDialog).mock.calls[0][0].message,
+          ).toContain("COM4");
+        } finally {
+          invoke.mockReset();
+          vi.mocked(isTauriRuntime).mockReturnValue(false);
+          store.$dispose();
+        }
+      });
+    });
+
     it("aborts (idle) when the user cancels the erase confirmation", async () => {
       vi.mocked(showConfirmDialog).mockResolvedValueOnce(false);
       const store = useFlashStore();
@@ -1465,27 +1569,39 @@ describe("flash store", () => {
       expect(wsTransport.runJob).not.toHaveBeenCalled();
     });
 
-    it("proceeds to run the erase job when confirmed", async () => {
-      vi.mocked(showConfirmDialog).mockResolvedValueOnce(true);
-      vi.mocked(wsTransport.runJob).mockImplementationOnce(
-        async (_job, _files, onProgress) => {
-          onProgress({
-            payload: { kind: "done", result: { ok: { elapsed_secs: 1.0 } } },
-          } as never);
-        },
-      );
-      const store = useFlashStore();
-      store.selectedSerialPort = "/dev/ttyUSB0";
-      store.connected = true;
-      store.eraseStartAddr = "0x0";
-      store.eraseEndAddr = "0x1000";
-      await store.startOperation("erase");
-      expect(wsTransport.runJob).toHaveBeenCalledTimes(1);
-      const job = vi.mocked(wsTransport.runJob).mock.calls[0][0] as {
-        mode: string;
-      };
-      expect(job.mode).toBe("erase");
-    });
+    it.each(["/dev/ttyUSB0", "auto"])(
+      "erases the aligned range shown for %s",
+      async (port) => {
+        const scan = vi
+          .spyOn(serialPortDiscovery, "listPorts")
+          .mockResolvedValue([{ path: "/dev/ttyUSB0" }]);
+        vi.mocked(showConfirmDialog).mockResolvedValueOnce(true);
+        vi.mocked(wsTransport.runJob).mockImplementationOnce(
+          async (_job, _files, onProgress) => {
+            onProgress({
+              payload: { kind: "done", result: { ok: { elapsed_secs: 1.0 } } },
+            } as never);
+          },
+        );
+        const store = useFlashStore();
+        if (port === "auto") store.selectChip("jieli-wl82");
+        store.selectedSerialPort = port;
+        store.eraseStartAddr = "0x123";
+        store.eraseEndAddr = "0x1234";
+        await store.startOperation("erase");
+        const message = vi.mocked(showConfirmDialog).mock.calls[0][0].message;
+        expect(message).toContain("0x00000000");
+        expect(message).toContain("0x00002000");
+        if (port === "auto") expect(scan).not.toHaveBeenCalled();
+        expect(wsTransport.runJob).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(wsTransport.runJob).mock.calls[0][0]).toMatchObject({
+          mode: "erase",
+          port,
+          eraseStartHex: "0x00000000",
+          eraseEndHex: "0x00002000",
+        });
+      },
+    );
   });
 
   // ── startOperation authorize probe (web mode) ────────────────────

@@ -58,8 +58,12 @@ export function useFlashConnection(deps: FlashConnectionDeps) {
   }
 
   let deviceRefreshDeferred = false;
+  // A notification can arrive while enumeration is deferred. A reused COM
+  // number alone cannot prove that it is still the device the user confirmed.
+  const portRevision = ref(0);
   if (getCurrentScope()) {
     const stop = serialPortDiscovery.subscribe(() => {
+      portRevision.value++;
       if (deps.busy.value) deviceRefreshDeferred = true;
       else void refreshDevice();
     });
@@ -270,6 +274,7 @@ export function useFlashConnection(deps: FlashConnectionDeps) {
 
   return {
     serialPortOptions,
+    portRevision,
     portsRefreshing,
     portsRefreshError,
     portsScanned,

@@ -143,7 +143,7 @@
           <tr><td><code>fullChip</code></td><td>Full, complete erase — every region is cleared, including RF calibration.</td></tr>
         </tbody>
       </table>
-      <p>Before erasing, a <strong>confirmation dialog</strong> appears. If the chip requires 4 KiB alignment and your range is misaligned, the dialog explains why and offers an "align" action that <strong>rewrites</strong> the start/end addresses to the nearest legal aligned boundaries before executing.</p>
+      <p>Check the <strong>port, chip and address range</strong> in the confirmation dialog. If the chip requires 4 KiB alignment, the dialog shows the actual range before you choose <strong>Align &amp; erase</strong>. If the app detects a port change or the target settings change before dispatch, it stops. Check the target and start the erase again.</p>
       <div class="callout danger">
         <span class="title">Danger: erasing destroys data</span>
         Erasing clears the target region to <code>0xFF</code> and is <strong>irreversible</strong>. A full-chip erase in particular wipes RF calibration, which can leave the device <strong>unable to connect to the network</strong> afterwards. Back up anything important with the <a href="#read">Read tab</a> first.

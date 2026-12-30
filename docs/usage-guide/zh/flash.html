@@ -143,7 +143,7 @@
           <tr><td><code>fullChip</code></td><td>整片完全擦除，所有区域一律清空（含射频校准）。</td></tr>
         </tbody>
       </table>
-      <p>执行擦除前会弹出<strong>确认对话框</strong>。如果所选芯片要求 4 KiB 对齐而你输入的范围不对齐，对话框会说明原因并提供一个“对齐（align）”操作，它会<strong>自动改写</strong>起止地址到最近的合法对齐边界后再执行。</p>
+      <p>请在确认框中核对<strong>端口、芯片和地址范围</strong>。如果需要按 4 KiB 对齐，确认框会显示对齐后的实际擦除范围。发出命令前，如果检测到串口变化，或芯片、地址等设置发生变化，本次擦除会停止。请核对目标设备后重新发起擦除。</p>
       <div class="callout danger">
         <span class="title">危险：擦除会破坏数据</span>
         擦除会把目标区域清空为 <code>0xFF</code>，<strong>不可撤销</strong>。整片擦除尤其会清空射频校准（RF cal），可能导致设备刷完后<strong>无法连网</strong>。重要内容请先用 <a href="#read">Read 标签</a>备份。
