@@ -5608,6 +5608,7 @@ dependencies = [
 name = "tyutool-core"
 version = "3.2.10"
 dependencies = [
+ "base64 0.23.1",
  "calamine",
  "core-foundation-sys",
  "crc32fast",

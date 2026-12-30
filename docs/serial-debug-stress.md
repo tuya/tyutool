@@ -37,13 +37,14 @@ observations.
   it is not archived, auto-saved, filtered, or appended to paged export. A later
   newline completes one line without duplicating the preview bytes. Pagination
   and export continue to use the completed archive snapshot.
-- Newly archived TX/RX lines carry their original bytes through history and
-  filter pages, including invalid UTF-8. Older text-only archive entries remain
-  readable, but their original bytes cannot be reconstructed; Hex keeps the
-  existing text fallback for those entries.
-- The archive cap accounts for the JSON encoding overhead of the added
-  `rawBytes` array as well as the serialized line. A cap test must therefore
-  use the actual serialized size, not just text length or raw byte count.
+- New TX/RX rows store `rawBytes` as a Base64 string on disk. History and
+  filter pages return the original byte arrays, including invalid UTF-8 and
+  line endings. Test mixed pages with legacy byte arrays and text-only rows.
+  Hex keeps its text fallback for rows without original bytes. Malformed
+  Base64 must produce a read error.
+- Check the archive cap against the encoded NDJSON size including each
+  newline. Allow space for the final cap notice. The separate index adds
+  16 bytes per row outside the session cap.
 - Automated frontend tests cover these boundaries with deterministic store,
   renderer, transport, and component fixtures. They do not constitute a
   sustained physical-device run. The stress scenarios below remain useful for
