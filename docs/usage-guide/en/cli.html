@@ -118,6 +118,7 @@ tyutool list-ports   # lists detected serial ports</pre>
       </table>
       <p><strong>Example:</strong></p>
       <pre>tyutool read -d bk7231n -f flash_dump.bin -l 0x200000</pre>
+      <p>For T3, <code>-b 115200</code> keeps the initial baud rate. During handshake or a link check after switching rates, unanswered requests are retried. If the adapter disconnects, the operation stops and reports the serial error. Reconnect the adapter and verify the port before retrying.</p>
 
       <hr>
 

@@ -56,11 +56,8 @@ pub fn shake<T: IoTransport>(
                     connected = true;
                     break;
                 }
-                Err(ProtocolError::Cancelled) => return Err(ProtocolError::Cancelled),
-                Err(_) => {
-                    // Reset and retry — this is normal for T5AI
-                    continue;
-                }
+                Err(ProtocolError::Timeout { .. }) => continue,
+                Err(e) => return Err(e),
             }
         }
         if !connected {
@@ -121,8 +118,8 @@ pub fn shake<T: IoTransport>(
                     connected = true;
                     break;
                 }
-                Err(ProtocolError::Cancelled) => return Err(ProtocolError::Cancelled),
-                Err(_) => {}
+                Err(ProtocolError::Timeout { .. }) => {}
+                Err(e) => return Err(e),
             }
 
             count_sec += 1;
@@ -199,7 +196,7 @@ pub fn shake<T: IoTransport>(
         if !acknowledged {
             transport.clear_rx();
             if let Err(e) = transport.handshake(10, 50) {
-                if matches!(e, ProtocolError::Cancelled) {
+                if !matches!(e, ProtocolError::Timeout { .. }) {
                     return Err(e);
                 }
                 log::warn!("Link check failed at {target_baud} baud after switch: {e}");
@@ -1373,6 +1370,41 @@ mod tests {
         let mut data = addr.to_le_bytes().to_vec();
         data.extend_from_slice(sector);
         ext_resp(command::CMD_FLASH_READ_4K, 0x00, &data)
+    }
+
+    #[test]
+    fn t3_stays_at_bootrom_baud_when_requested() {
+        let mut mock = MockIo::new();
+        mock.add_response(std_resp(0x01, 0, &[]));
+        mock.add_response(std_resp(0x03, 4, &[0, 1, 0x44, 1, 1, 0x36, 0x72]));
+        let mut transport = make_transport(mock);
+        shake(&mut transport, 115200, &T3Spec, true).unwrap();
+        let commands: Vec<_> = transport.io.sent.iter().map(|tx| tx[4]).collect();
+        assert_eq!(commands, [0x00, 0x03]);
+        assert!(!transport.io.operations.contains(&"baud"));
+    }
+
+    #[test]
+    fn t3_stops_on_disconnect_during_initial_and_high_speed_link_checks() {
+        for after_switch in [true, false] {
+            let mut mock = MockIo::new();
+            if after_switch {
+                mock.add_response(std_resp(0x01, 0, &[]));
+                mock.add_response(std_resp(0x0f, 0, &[0, 0, 0, 20]));
+            }
+            mock.add_read_error(std::io::ErrorKind::BrokenPipe);
+            // A later reply must not let the operation continue on a lost port.
+            mock.add_response(std_resp(0x01, 0, &[]));
+            mock.add_response(std_resp(0x03, 4, &[0, 1, 0x44, 1, 1, 0x36, 0x72]));
+            let mut transport = make_transport(mock);
+            let baud = if after_switch { 921600 } else { 115200 };
+            let result = shake(&mut transport, baud, &T3Spec, true);
+            assert!(
+                matches!(&result, Err(ProtocolError::Io(e)) if e.kind() == std::io::ErrorKind::BrokenPipe),
+                "{baud}: {result:?}"
+            );
+            assert_eq!(transport.io.sent.len(), if after_switch { 3 } else { 1 });
+        }
     }
 
     #[test]
