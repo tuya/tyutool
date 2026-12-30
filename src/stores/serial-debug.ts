@@ -222,6 +222,7 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
   // Keep the warning until clear: raising the cap cannot restore a missing interval.
   const archiveLimitReached = ref(false);
   const receivedLineCount = ref(0);
+  const wrapLines = ref(true);
   const showTimestamp = ref(true);
   const showDirBadge = ref(true);
   const filterStatsById = ref<Record<string, SerialDebugFilterStats>>({});
@@ -1517,9 +1518,10 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     activeChipId.value = id;
     activeFilterLoading.value = false;
     filterReadError.value = null;
-    if (id !== null && (!preservePage || !filterPagesById.value[id])) {
-      await loadActiveFilterTail();
-    }
+    const page = id && preservePage ? filterPagesById.value[id] : undefined;
+    activeFilterPinned.value = !!page;
+    activeFilterFullyLoaded.value = page?.start === 0;
+    if (id !== null && !page) await loadActiveFilterTail();
   }
 
   function archiveLineId(lineNo: number): number {
@@ -1564,28 +1566,25 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     const stats = filterStatsById.value[id];
     if (!stats) return;
     const generation = ++filterRequestGeneration.value;
-    // This is the one operation that puts the window back on the newest
-    // matches, so it is where the pin comes off — every caller (tab switch,
-    // chip add/remove, live refresh, scrolled back to the bottom) means it.
+    // A refresh already in flight when the reader scrolls up must not
+    // replace the pinned page. An explicit return to live starts pinned.
+    const startedPinned = activeFilterPinned.value;
+    const stillWanted = () =>
+      generation === filterRequestGeneration.value &&
+      activeChipId.value === id &&
+      (startedPinned || !activeFilterPinned.value);
     activeFilterLoading.value = true;
     filterReadError.value = null;
     filterRetryKind.value = "tail";
     try {
       const start = Math.max(0, stats.totalMatches - FILTER_PAGE_SIZE);
       const page = await loadFilterPage(id, start, FILTER_PAGE_SIZE);
-      if (
-        generation !== filterRequestGeneration.value ||
-        activeChipId.value !== id
-      )
-        return;
+      if (!stillWanted()) return;
       filterPagesById.value = { ...filterPagesById.value, [id]: page };
       activeFilterPinned.value = false;
       activeFilterFullyLoaded.value = page.start === 0;
     } catch (e) {
-      if (
-        generation === filterRequestGeneration.value &&
-        activeChipId.value === id
-      )
+      if (stillWanted())
         filterReadError.value = e instanceof Error ? e.message : String(e);
     } finally {
       if (
@@ -1725,6 +1724,7 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
       }
     }
     autoSaveTimestamp.value = data.autoSaveTimestamp ?? true;
+    wrapLines.value = data.wrapLines ?? true;
     showTimestamp.value = data.showTimestamp ?? true;
     showDirBadge.value = data.showDirBadge ?? true;
     sendMode.value = data.sendMode;
@@ -1756,6 +1756,7 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
       autoSave: autoSave.value,
       autoSaveDir: autoSaveDir.value,
       autoSaveTimestamp: autoSaveTimestamp.value,
+      wrapLines: wrapLines.value,
       showTimestamp: showTimestamp.value,
       showDirBadge: showDirBadge.value,
       sendMode: sendMode.value,
@@ -1831,6 +1832,7 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     archiveLimitMib,
     archiveLimitReached,
     receivedLineCount,
+    wrapLines,
     showTimestamp,
     showDirBadge,
     filterStatsById,

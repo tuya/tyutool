@@ -94,6 +94,22 @@ export class SerialDebugHexViewRenderer {
     return Math.floor(this.starts[clamped] / bytesPerRow);
   }
 
+  /** The first complete line on a hex row, or the line spanning that row. */
+  lineOfRow(
+    lines: readonly DebugLogLine[],
+    bytesPerRow: HexBytesPerRow,
+    row: number,
+  ): number {
+    this.syncIndex(lines);
+    const start = Math.max(0, row) * bytesPerRow;
+    const index = this.lineAt(start);
+    return this.starts[index] < start &&
+      index + 1 < lines.length &&
+      this.starts[index + 1] < start + bytesPerRow
+      ? index + 1
+      : index;
+  }
+
   cacheSize(): number {
     return this.chunkByLineId.size;
   }

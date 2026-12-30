@@ -4,6 +4,8 @@ import { useFloatingPanel } from "@/composables/useFloatingPanel";
 import { useI18n } from "vue-i18n";
 import { useSerialDebugStore } from "@/stores/serial-debug";
 
+const props = defineProps<{ searchText?: string }>();
+const emit = defineEmits<{ select: [id: string | null]; added: [] }>();
 const s = useSerialDebugStore();
 const { t } = useI18n();
 
@@ -26,6 +28,10 @@ const { style: popoverPos } = useFloatingPanel(
 
 async function openPopover(): Promise<void> {
   addError.value = "";
+  if (!addKeyword.value && props.searchText?.trim()) {
+    addKeyword.value = props.searchText.trim();
+    addUseRegex.value = false;
+  }
   showPopover.value = true;
   await nextTick();
   inputRef.value?.focus();
@@ -65,6 +71,7 @@ async function submitAdd(): Promise<void> {
     if (result === "ok") {
       addKeyword.value = "";
       closePopover(true);
+      if (props.searchText) emit("added");
     } else
       addError.value = t(
         result === "duplicate"
@@ -127,7 +134,7 @@ const previewCount = computed<number | null>(() =>
       class="tab-item"
       :aria-pressed="s.activeChipId === null"
       :class="{ 'tab-active': s.activeChipId === null }"
-      @click="s.setActiveChip(null)"
+      @click="emit('select', null)"
     >
       {{ t("serialDebug.chip.tabAll") }}
     </button>
@@ -143,7 +150,7 @@ const previewCount = computed<number | null>(() =>
         type="button"
         class="tab-activate flex min-w-0 items-center gap-1.5"
         :aria-pressed="s.activeChipId === chip.id"
-        @click="s.setActiveChip(chip.id)"
+        @click="emit('select', chip.id)"
       >
         <span class="tab-dot" :style="{ background: chip.color }" />
         <span class="tab-keyword" :title="chip.keyword">{{

@@ -143,27 +143,40 @@ export function useSerialDebugHistory(deps: SerialDebugHistoryDeps) {
     historyAtArchiveEnd.value = atArchiveEnd;
   }
 
-  /** Loads the last `HISTORY_ENTRY_PAGES` pages of the archive into the window. */
-  async function loadTailWindow(): Promise<boolean> {
+  /** Load a bounded window near the tail, or around a reader further back. */
+  async function loadTailWindow(
+    distanceFromTail = 0,
+    coveredLines = 0,
+  ): Promise<boolean> {
     const gen = generation;
     // One cheap read just to learn `totalLines`; the range read follows.
     const probe = await deps.readSessionPage(0, 1);
     if (gen !== generation) return false;
     const total = probe.totalLines;
     historyTotalLines.value = total;
-    if (total === 0) return false;
+    if (total <= coveredLines) return false;
     const want = Math.min(
       HISTORY_PAGE_SIZE * HISTORY_ENTRY_PAGES,
       total,
       budget(),
     );
-    const { items, totalLines } = await readRange(total - want, want);
+    // A large live window can begin thousands of lines before the usual tail
+    // page. Keep the reader in that part of the archive without fetching it all.
+    const target = Math.max(0, total - distanceFromTail);
+    const start = Math.max(
+      0,
+      Math.min(total - want, target - Math.floor(want / 3)),
+    );
+    const { items, totalLines } = await readRange(start, want);
     if (gen !== generation) return false;
     if (items.length === 0) return false;
-    // Deliberately `true` even if the archive grew during the reads: the window
-    // ends where the archive ended when the user asked for it. Only Back to live
-    // leaves this snapshot, so incoming lines cannot move the reading position.
-    applyWindow(items, Math.max(totalLines, total), true);
+    // Treat the tail at the time of the probe as the end of this snapshot.
+    applyWindow(
+      items,
+      Math.max(totalLines, total),
+      start + items.length >= total,
+    );
+    historyEntryOffsetLines.value = Math.min(target - start, items.length - 1);
     return true;
   }
 
@@ -172,24 +185,18 @@ export function useSerialDebugHistory(deps: SerialDebugHistoryDeps) {
     deps.reportError(historyError.value);
   }
 
-  /**
-   * @param liveLineCount how many lines the live buffer currently holds; the
-   * window is positioned so the viewport starts roughly where the live buffer
-   * did, i.e. `windowLength - liveLineCount` lines from its head.
-   */
-  async function enterHistoryMode(liveLineCount: number): Promise<boolean> {
+  /** The distance from the tail is an estimate across the two independent streams. */
+  async function enterHistoryMode(
+    distanceFromTail: number,
+    coveredLines = 0,
+  ): Promise<boolean> {
     if (historyMode.value || historyLoading.value) return false;
     const gen = generation;
     historyLoading.value = true;
     historyError.value = null;
     try {
-      const ok = await loadTailWindow();
+      const ok = await loadTailWindow(distanceFromTail, coveredLines);
       if (gen !== generation || !ok) return false;
-      const windowLength = historyLines.value.length;
-      historyEntryOffsetLines.value = Math.min(
-        Math.max(windowLength - liveLineCount, 0),
-        Math.max(windowLength - 1, 0),
-      );
       historyMode.value = true;
       return true;
     } catch (e) {

@@ -253,9 +253,20 @@ test("filter results open surrounding archive lines and return to the same resul
         ],
       },
     };
-    s.activeChipId = "f1";
-    s.activeFilterPinned = true;
   });
+  await page.keyboard.press("Control+f");
+  await page.locator(".search-input").fill("hit");
+  await page.locator(".tab-add").click();
+  await expect(page.locator(".add-popover input[type=text]")).toHaveValue(
+    "hit",
+  );
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Search whole session" }).click();
+  await expect(page.locator(".search-bar")).toHaveCount(0);
+  await expect(page.locator(".tab-chip")).toHaveCount(1);
+  await expect(page.locator(".pane")).toContainText("hit-at-2000");
+  await page.keyboard.press("Control+f");
+  await page.locator(".search-input").fill("hit");
   await page.getByRole("button", { name: "View context", exact: true }).click();
   await expect(page.locator(".history-status")).toBeVisible();
   await expect(page.locator(".pane")).toContainText("archive-2000");

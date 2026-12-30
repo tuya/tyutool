@@ -42,12 +42,22 @@ for (const locale of ["en", "zh-CN"])
           "ER",
           "ROR",
         ]);
+        // Wrapped rows show metadata beside the first visual line. Exercise
+        // horizontal scrolling and full-height sticky labels in single-line mode.
+        const wrap = page.getByRole("button", {
+          name: locale === "en" ? "Wrap lines" : "自动换行",
+        });
+        await expect(wrap).toHaveAttribute("aria-pressed", "true");
+        await expect(current.locator("mark").first()).toBeInViewport();
+        await wrap.click();
+        await expect(wrap).toHaveAttribute("aria-pressed", "false");
         const prefixLeft = await current
           .locator(".prefix")
           .evaluate((el) => el.getBoundingClientRect().left);
         await pane.evaluate((el: HTMLElement) => {
           el.scrollLeft = 500;
         });
+        expect(await pane.evaluate((el) => el.scrollLeft)).toBe(500);
         await expect
           .poll(() =>
             current

@@ -1911,6 +1911,28 @@ describe("useSerialDebugStore watch chip management", () => {
     expect(fake.readFilterMatchesCalls[0]?.filterId).toBe(filterId);
   });
 
+  it("holds the filter page if the user scrolls up during a refresh", async () => {
+    const s = useSerialDebugStore();
+    await s.addChip("LOG", false);
+    const filterId = s.activeChipId!;
+    const page = s.filterPagesById[filterId];
+    fake.setFilterPage(filterId, {
+      filterId,
+      totalMatches: 1,
+      start: 0,
+      items: [{ lineNo: 1, tsMs: 1000, direction: "rx", text: "LOG new" }],
+    });
+    const refreshing = s.loadActiveFilterTail();
+    s.activeFilterPinned = true;
+    await refreshing;
+    expect(s.activeFilterPinned).toBe(true);
+    expect(s.filterPagesById[filterId]).toBe(page);
+    expect(s.activeFilterLoading).toBe(false);
+    await s.loadActiveFilterTail();
+    expect(s.activeFilterPinned).toBe(false);
+    expect(s.activeDisplayLines()[0]?.text).toBe("LOG new");
+  });
+
   // The live refresh re-anchors the active filter window on the newest matches.
   // Someone who paged backwards is reading older ones, so it has to hold off
   // until they come back — otherwise the content is swapped out under them.

@@ -88,15 +88,19 @@ for (const [width, height] of [
                 document.documentElement.scrollWidth - innerWidth,
               mainOverflow: main.scrollWidth - main.clientWidth,
               clippedToolbarControls: toolbar
-                ? [...toolbar.querySelectorAll("button")].filter((button) => {
-                    const bounds = button.getBoundingClientRect();
-                    const area = toolbar.getBoundingClientRect();
-                    return (
-                      bounds.right > area.right + 1 ||
-                      bounds.left < area.left - 1 ||
-                      bounds.bottom > area.bottom + 1
-                    );
-                  }).length
+                ? [...toolbar.querySelectorAll("button, summary")].filter(
+                    (button) => {
+                      // Closed details can retain layout boxes for hidden menu items.
+                      if (!button.checkVisibility()) return false;
+                      const bounds = button.getBoundingClientRect();
+                      const area = toolbar.getBoundingClientRect();
+                      return (
+                        bounds.right > area.right + 1 ||
+                        bounds.left < area.left - 1 ||
+                        bounds.bottom > area.bottom + 1
+                      );
+                    },
+                  ).length
                 : 0,
             };
           });
@@ -104,6 +108,16 @@ for (const [width, height] of [
           expect(metrics.mainOverflow).toBeLessThanOrEqual(1);
           expect(metrics.clippedToolbarControls).toBe(0);
           if (path === "/serial-debug") {
+            const saveOptions = page.locator(".export-options summary");
+            await saveOptions.focus();
+            await page.keyboard.press("Enter");
+            const items = page.locator(".export-menu button");
+            await expect(items).toHaveCount(2);
+            for (const item of await items.all())
+              await expect(item).toBeInViewport({ ratio: 1 });
+            await page.keyboard.press("Escape");
+            await expect(page.locator(".export-options[open]")).toHaveCount(0);
+            await expect(saveOptions).toBeFocused();
             expect(
               await page
                 .locator(".pane")
