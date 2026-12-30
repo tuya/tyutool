@@ -35,6 +35,10 @@ async function seed(
   feature: "serial-debug" | "batch-flash-auth" | "flash",
   code: string,
 ) {
+  if (feature === "batch-flash-auth") {
+    // The initial scan replaces slots after restoring saved settings.
+    await expect(page.locator('[data-port="MOCK_PORT_1"]')).toHaveCount(1);
+  }
   await page.evaluate(
     async ({ feature, code }) => {
       const url = `/src/stores/${feature}.ts`;
