@@ -6,6 +6,7 @@
 //! `tyutool_core::plugins::beken::driver` instead of one particular chip.
 //! The concrete chip is named in the message itself via [`ChipSpec::name`].
 
+use std::io::Read;
 use std::sync::atomic::AtomicBool;
 
 use crate::error::FlashError;
@@ -111,6 +112,87 @@ fn run_beken_on_transport<T: IoTransport>(
     Ok(())
 }
 
+struct PreparedSegment {
+    base_addr: u32,
+    erase_start: u32,
+    erase_end: u32,
+    firmware: Vec<u8>,
+}
+
+fn write_capacity(chip: &dyn ChipSpec, params: &FlashParams) -> Result<u32, FlashError> {
+    if flash_table::lookup(params.mid).is_some() {
+        return Ok(params.total_size);
+    }
+    // The protocol fallback is always 2 MiB, even for larger chips. Use the
+    // selected model's published limit when the MID cannot establish capacity.
+    let descriptor = crate::chip_catalog::chip_catalog()
+        .into_iter()
+        .find(|entry| entry.rust_plugin_id == chip.name())
+        .ok_or_else(|| FlashError::InvalidJob("missing flash capacity".into()))?;
+    ops::parse_hex_addr(Some(&descriptor.flash_size)).map_err(to_flash_err)
+}
+
+fn checked_flash_range(base_addr: u32, size: u64, capacity: u32) -> Result<(u32, u32), FlashError> {
+    const SECTOR: u32 = ops::SECTOR_SIZE_PUB;
+    // The reported end is advisory. Erase rounds the absolute end up, while
+    // write pads the last chunk relative to the original (possibly unaligned) start.
+    let overflow = || {
+        FlashError::InvalidJob(format!(
+            "firmware at {base_addr:#010x} ({size} bytes) exceeds flash capacity \
+             ({capacity:#010x} bytes) after 4 KiB alignment"
+        ))
+    };
+    let len = u32::try_from(size).map_err(|_| overflow())?;
+    let erase_end = base_addr
+        .checked_add(len)
+        .and_then(|end| end.checked_next_multiple_of(SECTOR))
+        .ok_or_else(overflow)?;
+    let write_end = len
+        .checked_next_multiple_of(SECTOR)
+        .and_then(|padded| base_addr.checked_add(padded))
+        .ok_or_else(overflow)?;
+    if erase_end > capacity || write_end > capacity {
+        return Err(overflow());
+    }
+
+    Ok((base_addr & !(SECTOR - 1), erase_end))
+}
+
+fn prepare_segment(
+    seg: &crate::job::FlashSegment,
+    capacity: u32,
+) -> Result<PreparedSegment, FlashError> {
+    let base_addr = ops::parse_hex_addr(Some(&seg.start_addr)).map_err(to_flash_err)?;
+    let path = &seg.firmware_path;
+    let read_error = |e| FlashError::Plugin(format!("cannot read firmware '{path}': {e}"));
+    let file = std::fs::File::open(path).map_err(read_error)?;
+    let size = file.metadata().map_err(read_error)?.len();
+    if size == 0 {
+        return Err(FlashError::InvalidJob(format!(
+            "firmware file '{path}' is empty"
+        )));
+    }
+
+    let (erase_start, erase_end) = checked_flash_range(base_addr, size, capacity)?;
+    // Keep the checked bytes for the write. A file change must never widen a
+    // previously validated segment between preflight and erase.
+    let mut firmware = Vec::with_capacity(size as usize);
+    file.take(size + 1)
+        .read_to_end(&mut firmware)
+        .map_err(read_error)?;
+    if firmware.len() as u64 != size {
+        return Err(FlashError::InvalidJob(format!(
+            "firmware size changed while reading '{path}'"
+        )));
+    }
+    Ok(PreparedSegment {
+        base_addr,
+        erase_start,
+        erase_end,
+        firmware,
+    })
+}
+
 /// Flash mode: unprotect → erase → write → CRC (BK7231N) → protect → reboot.
 fn run_flash_mode<T: IoTransport>(
     job: &FlashJob,
@@ -155,37 +237,30 @@ fn run_flash_mode<T: IoTransport>(
         return Err(FlashError::InvalidJob("no flash segments provided".into()));
     }
 
-    // Unprotect
+    let capacity = write_capacity(chip, flash_params)?;
+    let prepared = segments
+        .iter()
+        .map(|seg| prepare_segment(seg, capacity))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    // A bad later segment must not leave an earlier one erased or the chip unprotected.
     phase(FlashPhase::Unprotect);
     ops::unprotect_flash(transport, flash_params, chip).map_err(to_flash_err)?;
 
-    let total_segments = segments.len();
-
-    for (i, seg) in segments.iter().enumerate() {
+    let total_segments = prepared.len();
+    for (i, segment) in prepared.into_iter().enumerate() {
+        let PreparedSegment {
+            base_addr,
+            erase_start,
+            erase_end,
+            firmware,
+        } = segment;
         progress(FlashEvent::Phase {
             phase: FlashPhase::WriteSegment {
                 current: (i + 1) as u32,
                 total: total_segments as u32,
             },
         });
-
-        // Read firmware file
-        let firmware = std::fs::read(&seg.firmware_path).map_err(|e| {
-            FlashError::Plugin(format!("cannot read firmware '{}': {e}", seg.firmware_path))
-        })?;
-        if firmware.is_empty() {
-            return Err(FlashError::Plugin(format!(
-                "firmware file '{}' is empty",
-                seg.firmware_path
-            )));
-        }
-
-        let base_addr = ops::parse_hex_addr(Some(&seg.start_addr)).map_err(to_flash_err)?;
-        let end_addr = base_addr + firmware.len() as u32;
-
-        // Align erase range to sector boundaries
-        let erase_start = base_addr & !(ops::SECTOR_SIZE_PUB - 1);
-        let erase_end = (end_addr + ops::SECTOR_SIZE_PUB - 1) & !(ops::SECTOR_SIZE_PUB - 1);
 
         // Erase
         phase(FlashPhase::Erase);
@@ -203,12 +278,6 @@ fn run_flash_mode<T: IoTransport>(
         .map_err(to_flash_err)?;
         pct(100); // explicitly mark Erase complete before transitioning
 
-        // NOTE: this and WriteComplete below sit *inside* the segment loop, so a
-        // multi-segment job would repeat both lines with nothing telling them
-        // apart. Unreachable today (CLI and GUI always send a single segment).
-        // When multi-segment lands, switch to the LN882H precedent —
-        // `FlashMilestone::SegmentWritten { current, total }`
-        // (see plugins/ln882h/mod.rs) — which carries the segment index.
         progress(FlashEvent::Milestone {
             milestone: FlashMilestone::EraseComplete,
         });
@@ -464,6 +533,81 @@ mod tests {
         let read = run_read_mode(&job, &mut transport, &T1Spec, params, &|_| {});
         assert!(matches!(read, Err(FlashError::InvalidJob(_))), "{read:?}");
         assert!(transport.io.sent.is_empty());
+    }
+
+    #[test]
+    fn flash_rejects_out_of_range_writes_before_unprotecting_any_segment() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let path = dir.path().join("fw.bin");
+        let known = flash_table::lookup(0x152085).expect("known 2 MiB MID");
+        let unknown = flash_table::fallback(0xABCDEF);
+        for (start, size, multi, params) in [
+            ("0x200000", 4096, false, known), // First byte past the chip.
+            ("0x1ff000", 4097, false, known), // Real size exceeds the declared end.
+            ("0x1ff001", 1, false, known),    // Last padded 4 KiB write crosses the end.
+            ("0x200000", 4096, true, known),  // Only segment two is invalid.
+            ("0xfffff000", 4096, false, known),
+            ("0xfffff001", 1, false, known),
+            ("0x200000", 4096, false, &unknown),
+        ] {
+            std::fs::write(&path, vec![0x55; size]).expect("write firmware");
+            let segment = |addr: &str| FlashSegment {
+                firmware_path: path.to_string_lossy().into_owned(),
+                start_addr: addr.into(),
+                end_addr: "0x200000".into(),
+            };
+            let mut job = FlashJob::new(FlashMode::Flash, "T1", "/dev/mock", 115200);
+            if multi {
+                job.segments = Some(vec![segment("0x0"), segment(start)]);
+            } else {
+                job.firmware_path = Some(path.to_string_lossy().into_owned());
+                job.flash_start_hex = Some(start.into());
+                job.flash_end_hex = Some("0x200000".into());
+            }
+            let cancel = AtomicBool::new(false);
+            let mut transport =
+                Transport::new(MockIo::default(), "/dev/mock", 115200, &cancel, &|_| {});
+            let result = run_flash_mode(&job, &mut transport, &T1Spec, params, &|_| {});
+            assert!(
+                transport.io.sent.is_empty(),
+                "unexpected I/O for {start}, {size} bytes"
+            );
+            assert!(
+                matches!(result, Err(FlashError::InvalidJob(_))),
+                "{start}: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn flash_accepts_the_last_sector_and_respects_unknown_mid_model_limits() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let path = dir.path().join("last.bin");
+        let seg = FlashSegment {
+            firmware_path: path.to_string_lossy().into_owned(),
+            start_addr: "0x1ff000".into(),
+            end_addr: "0x200000".into(),
+        };
+        let unknown = flash_table::fallback(0xABCDEF);
+        let capacity = write_capacity(&T1Spec, &unknown).expect("T1 catalog entry");
+        assert_eq!(capacity, 0x200000);
+        assert_eq!(
+            write_capacity(&super::super::chip::T5AISpec, &unknown).expect("T5AI catalog entry"),
+            0x800000
+        );
+        for len in [1, 4096] {
+            std::fs::write(&path, vec![0x55; len]).expect("write firmware");
+            let prepared = prepare_segment(&seg, capacity).expect("valid last sector");
+            assert_eq!(
+                (prepared.erase_start, prepared.erase_end),
+                (0x1ff000, 0x200000)
+            );
+            assert_eq!(prepared.firmware.len(), len);
+        }
+        assert!(matches!(
+            checked_flash_range(0, u64::from(u32::MAX) + 2, capacity),
+            Err(FlashError::InvalidJob(_))
+        ));
     }
 
     // ── Flash-flow scaffolding (frame builders mirror `beken::ops` tests) ──

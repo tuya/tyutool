@@ -97,6 +97,7 @@ tyutool list-ports   # lists detected serial ports</pre>
           <tr><td><code>--end</code></td><td></td><td>Flash end address (hex); defaults to <code>start + file size</code></td><td>computed</td></tr>
         </tbody>
       </table>
+      <p>The CLI rejects overflow when calculating the end address. Setting <code>--end</code> cannot shorten the write. Before erasing, the Beken driver checks the actual file size, erase range and final write padded to 4 KiB against the detected capacity. If the flash ID is unknown, it uses the selected model's rated capacity.</p>
       <p><strong>Example:</strong></p>
       <pre>tyutool write -d bk7231n -f firmware.bin -p /dev/ttyUSB0</pre>
 

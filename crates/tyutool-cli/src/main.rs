@@ -424,7 +424,9 @@ fn compute_end_from_file(
     let start = parse_hex_addr(start_hex)?;
     let metadata = std::fs::metadata(file_path)?;
     let file_size = metadata.len();
-    let end = start + file_size;
+    let end = start
+        .checked_add(file_size)
+        .ok_or("firmware end address overflows the address range")?;
     Ok(format!("0x{:08X}", end))
 }
 
@@ -1307,13 +1309,15 @@ mod tests {
     }
 
     #[test]
-    fn compute_end_from_file_adds_size_to_start() {
+    fn compute_end_from_file_adds_size_to_start_without_overflow() {
         let path = std::env::temp_dir().join("tyutool_compute_end_test.bin");
         std::fs::write(&path, vec![0u8; 16]).unwrap();
         let end = compute_end_from_file("0x100", path.to_str().unwrap()).unwrap();
+        let overflow = compute_end_from_file("0xFFFFFFFFFFFFFFFF", path.to_str().unwrap());
         std::fs::remove_file(&path).unwrap();
         // 0x100 + 16 = 0x110, formatted as 8-wide upper hex.
         assert_eq!(end, "0x00000110");
+        assert!(overflow.is_err());
     }
 
     #[test]

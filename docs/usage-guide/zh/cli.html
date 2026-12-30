@@ -97,6 +97,7 @@ tyutool list-ports   # 列出检测到的串口</pre>
           <tr><td><code>--end</code></td><td></td><td>Flash 结束地址（十六进制）；默认为 <code>start + 文件大小</code></td><td>计算得出</td></tr>
         </tbody>
       </table>
+      <p>自动计算结束地址时，如果发生溢出，CLI 会停止烧录。调小 <code>--end</code> 无法截短固件。擦除前，Beken 驱动会按文件实际大小检查擦除范围和末块补齐到 4 KiB 后的写入范围。超出检测到的 Flash 容量就会停止。无法识别 Flash ID 时，驱动以所选型号的标称容量为上限。</p>
       <p><strong>示例：</strong></p>
       <pre>tyutool write -d bk7231n -f firmware.bin -p /dev/ttyUSB0</pre>
 

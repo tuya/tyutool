@@ -323,7 +323,9 @@ tyutool write -d <DEVICE> -f <FILE> [-p <PORT>] [-b <BAUD>] [-s <START>] [--end 
 
 The firmware file is written starting at `--start`. Progress runs through the phases the chip's plugin defines — typically handshake, erase, one or more write segments, verify, reboot.
 
-**About `--end`:** you almost never need it. It is filled in for you from the file size, and no chip plugin uses it to bound the transfer — the number of bytes written is the size of the file. The Beken plugin requires the field to be *present* (the CLI always supplies it), and the value is what the job summary prints as the range. Passing a value larger or smaller than the file does not extend or truncate the write.
+You can normally omit `--end`. The CLI adds the file size to `--start` and rejects an overflow. The job summary displays this end address or the value you supply. Changing `--end` cannot truncate or extend the firmware.
+
+The Beken driver checks the actual file size, the erase range and the final write padded to 4 KiB before removing write protection. The limit is the detected flash capacity. If the flash ID is unknown, the driver uses the selected model's rated capacity. Check the model and physical capacity before writing. An empty file or a range beyond the limit stops the job before any erase.
 
 ```bash
 # Simplest form — one port plugged in, defaults for everything else
