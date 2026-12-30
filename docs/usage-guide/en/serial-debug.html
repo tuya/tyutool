@@ -80,12 +80,13 @@
       <p>The log view is the main body of the page, scrolling incoming data live. It supports <strong>two views</strong> plus a set of display toggles:</p>
       <ul>
         <li><strong>ASCII view</strong> and <strong>Hex view</strong>: switch between plain text and hexadecimal; the Hex view lets you set <strong>bytes per row</strong> (8 / 16 / 32) and renders invisible bytes as explicit hex.</li>
+        <li><strong>Wrap lines</strong> is on by default in ASCII view. Lines reflow when you resize the window or change the font size. Turn it off to scroll horizontally. The app remembers your choice. Wrapping leaves copied text, exported data and the Hex byte layout unchanged.</li>
         <li><strong>ANSI color toggle</strong>: parses ANSI color escape codes from the log and colorizes it, making log levels easier to tell apart.</li>
         <li><strong>Font size</strong>: adjustable from 10–18px to suit your screen and eyes.</li>
         <li><strong>Timestamp toggle</strong>: prefixes each line with its receive time.</li>
         <li><strong>Direction badge toggle</strong>: prefixes each line with a <strong>TX</strong> (sent) / <strong>RX</strong> (received) / <strong>SYS</strong> (system) badge.</li>
         <li><strong>Clear</strong>: clears the current session log and its archive; line numbers restart. Command history is kept.</li>
-        <li><strong>Export</strong>: saves the current log to a file.</li>
+        <li>Click <strong>Save log</strong> to export the current log. The arrow beside it opens <strong>Save options</strong>.</li>
       </ul>
       <figure class="shot">
         <img src="../assets/images/serial-debug-log-view.png" alt="Log view: direction badges, timestamps (the modal shown is Serial Port Settings)" loading="lazy">
@@ -97,13 +98,14 @@
       </div>
 
       <h3>History and search</h3>
-      <p>Click <strong>History</strong> to read the current session archive, or scroll up to load older lines. History shows the loaded line range and offers <strong>Jump to start</strong> and <strong>Back to live</strong>. New data continues arriving while your reading position stays fixed; the status bar shows new line counts. A failed read keeps loaded content; click <strong>Retry</strong> to continue.</p>
-      <p>Scrolling up in the live window also pauses following and retains a reading snapshot bounded by the display-window limit. It survives page navigation; reducing the window limit trims the snapshot. Returning to the bottom resumes the latest content.</p>
-      <p><kbd>Ctrl</kbd> + <kbd>F</kbd> searches the loaded window; <strong>Search whole session</strong> searches archived content. In filter results, <strong>View context</strong> opens surrounding session lines. <strong>Back to results</strong> restores the previous results and position.</p>
+      <p>Scroll up to stop following the log while the port keeps receiving data. The number beside <strong>Back to live</strong> counts new lines. Scroll back to the bottom of the live window or click the button to resume. Your reading position survives page navigation. Reducing the display window limit trims the saved lines.</p>
+      <p>Scroll near the top to load older archived lines, or click <strong>History</strong>. The status bar shows the loaded line range and new line count. Use <strong>Jump to start</strong> to see the earliest records and <strong>Back to live</strong> to leave history. If a read fails, the loaded lines stay in place. Click <strong>Retry</strong> to continue.</p>
+      <p>Click <strong>Find</strong> or press <kbd>Ctrl</kbd> + <kbd>F</kbd> (<kbd>⌘</kbd> + <kbd>F</kbd> on macOS) to search the loaded window. Press <kbd>Enter</kbd> for the next match or <kbd>Shift</kbd> + <kbd>Enter</kbd> for the previous one.</p>
+      <p><strong>Search whole session</strong> opens a filter tab for the keyword, reusing an existing plain-text filter with the same keyword. Click <strong>View context</strong> to read surrounding lines. <strong>Back to results</strong> restores your previous position.</p>
 
       <h3>Pause, export and auto-reconnect</h3>
-      <p>Pause freezes the display while reception continues. Click the badge with the new line count to resume. The footer shows RX/TX totals and bytes per second. Clearing the log resets the totals. Choose RX/TX display and send modes independently.</p>
-      <p>In All, Save log includes unterminated TX and RX text. <strong>RX.bin</strong> exports archived receive bytes including original line endings and binary data. Neither export can recover data lost after the archive limit.</p>
+      <p>After you click <strong>Pause display</strong>, scrolling to the bottom keeps the display paused. Click <strong>Back to live</strong> to resume. The footer shows RX/TX totals and bytes per second. Clearing the log resets the totals. Choose RX/TX display and send modes independently.</p>
+      <p>In All, <strong>Save log</strong> includes unterminated TX and RX text. Open <strong>Save options</strong> and choose <strong>Save raw RX bytes</strong> to export archived receive bytes with original line endings and binary data. On desktop, you can also enable <strong>Auto-save</strong> here. Exports cannot recover data lost after the archive limit.</p>
       <p>Auto-reconnect is off by default. If enabled, an unexpected disconnect triggers retries on the same port path when available. Check that the same device is attached.</p>
 
       <h2 id="send-bar">5. Send bar</h2>
@@ -137,7 +139,7 @@
         <li><strong>Auto-color</strong>: each tab automatically takes a color from a <strong>6-color cycle</strong>, so they're easy to tell apart at a glance.</li>
         <li><strong>Live counts</strong>: each tab shows the number of <strong>matches in the current session</strong>, updating live as the log grows.</li>
         <li><strong>Filter by tab</strong>: selecting a tab filters the view to lines <strong>matching its keyword</strong>; the <strong>"All"</strong> tab restores the full view.</li>
-        <li><strong>"Load older"</strong>: paginates in earlier matches when there are many.</li>
+        <li>Scroll up to load earlier matches. When you switch back to a paused tab, you can continue reading where you left off.</li>
         <li><strong>Keyboard and failures</strong>: activate a filter with its button, or use its separate remove button. Enter adds a filter after composition ends; creation shows a pending state and preserves the keyword on failure. Escape closes the add panel and restores its trigger.</li>
       </ul>
       <p>Filtering runs <strong>server-side over the whole session</strong>, not just over the current visible window — so even data that has aged out of the display window can still be recovered by a filter.</p>

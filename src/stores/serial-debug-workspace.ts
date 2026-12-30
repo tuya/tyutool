@@ -66,6 +66,7 @@ export interface SerialDebugWorkspaceSerialized {
   autoSave?: boolean;
   autoSaveDir?: string;
   autoSaveTimestamp?: boolean;
+  wrapLines?: boolean;
   showTimestamp?: boolean;
   showDirBadge?: boolean;
 }
@@ -180,6 +181,7 @@ export function parseSerialDebugWorkspace(
       r.autoSaveTimestamp === undefined
         ? undefined
         : bool(r.autoSaveTimestamp, true),
+    wrapLines: bool(r.wrapLines, true),
     showTimestamp:
       r.showTimestamp === undefined ? undefined : bool(r.showTimestamp, true),
     showDirBadge:

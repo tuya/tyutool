@@ -99,6 +99,8 @@ test("paused view keeps receiving and both exports include the pending tail", as
   await page.locator(".paused-badge").click();
   await expect(page.locator(".pane")).toContainText("OK");
   for (const name of ["Save log", "Save raw RX bytes"]) {
+    if (name === "Save raw RX bytes")
+      await page.locator(".export-options summary").click();
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       page.getByRole("button", { name, exact: true }).click(),

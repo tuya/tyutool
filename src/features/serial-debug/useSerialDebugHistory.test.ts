@@ -54,6 +54,33 @@ function history(
 }
 
 describe("useSerialDebugHistory", () => {
+  it("anchors near the beginning of a large paused live buffer with bounded reads", async () => {
+    const reader = vi.fn(async (start: number, limit: number) =>
+      page(start, limit, 8500),
+    );
+    const h = history(reader);
+    expect(await h.enterHistoryMode(4996, 5000)).toBe(true);
+    expect(
+      h.historyLines.value[h.historyEntryOffsetLines.value].archiveLineNo,
+    ).toBe(3505);
+    expect(h.historyAtArchiveEnd.value).toBe(false);
+    expect(reader).toHaveBeenCalledTimes(4);
+    expect(
+      reader.mock.calls.every(([, limit]) => limit <= HISTORY_PAGE_SIZE),
+    ).toBe(true);
+  });
+  it("stays in live scrollback when it already covers the archive", async () => {
+    const reader = vi.fn(async (start: number, limit: number) =>
+      page(start, limit, 4000),
+    );
+    const h = history(reader);
+    expect(await h.enterHistoryMode(3996, 4000)).toBe(false);
+    expect(h.historyMode.value).toBe(false);
+    expect(reader).toHaveBeenCalledTimes(1);
+    expect(await h.enterHistoryMode(3996)).toBe(true);
+    expect(h.historyEntryOffsetLines.value).toBe(4);
+  });
+
   it("preserves the reading window on a failed older read and retries the same page", async () => {
     let fail = false;
     const h = history(async (start, limit) => {

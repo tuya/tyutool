@@ -1139,16 +1139,14 @@ describe("SerialDebugLogView auto-scroll", () => {
     expect(mountedDump()).not.toContain(rows[rows.length - 1]);
   });
 
-  // The badge is the only way out of history mode, so its label has to name
-  // which of the two things it does.
-  it("names the scroll badge after what it exits", async () => {
+  it("uses the same return action for paused live logs and history", async () => {
     const { s, el } = await mountWithArchive(200, 0);
     await scrollTo(el, 0);
     await flush();
 
     expect(s.historyMode).toBe(false);
     expect(host!.querySelector(".paused-badge")!.textContent).toContain(
-      "serialDebug.log.pausedScroll",
+      "serialDebug.log.backToLive",
     );
 
     sessionArchiveTotal = 5000;

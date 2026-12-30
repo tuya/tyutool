@@ -44,6 +44,14 @@ function buffer(count: number, bytesPerLine = 7): DebugLogLine[] {
 }
 
 describe("SerialDebugHexViewRenderer", () => {
+  it("locates a line spanning a hex row and the next start on a shared row", () => {
+    const renderer = new SerialDebugHexViewRenderer();
+    const lines = [line(1, Array(36).fill(1)), line(2, [2, 3])];
+    expect(renderer.lineOfRow(lines, 16, 1)).toBe(0);
+    expect(renderer.lineOfRow(lines, 16, 2)).toBe(1);
+    expect(renderer.lineOfRow([], 16, 0)).toBe(0);
+  });
+
   it("counts hex rows from the byte stream, not from the line count", () => {
     const renderer = new SerialDebugHexViewRenderer();
     // Each live line carries 7 content bytes plus its original LF.

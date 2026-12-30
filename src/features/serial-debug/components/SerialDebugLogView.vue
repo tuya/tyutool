@@ -2,7 +2,7 @@
 import {
   computed,
   nextTick,
-  onActivated,
+  onMounted,
   onDeactivated,
   onUnmounted,
   reactive,
@@ -17,6 +17,8 @@ import { useI18n } from "vue-i18n";
 import {
   faArrowUp,
   faPause,
+  faTurnDown,
+  faChevronDown,
   faCircleNotch,
   faFloppyDisk,
 } from "@fortawesome/free-solid-svg-icons";
@@ -28,7 +30,7 @@ import {
   SerialDebugLogLineRenderer,
   type RenderedLogLine,
 } from "@/features/serial-debug/log-line-renderer";
-import { SerialDebugHexViewRenderer } from "@/features/serial-debug/hex-view-renderer";
+import { useLogViewport, type ReadingPosition } from "../useLogViewport";
 import { formatTs } from "@/features/serial-debug/utils";
 import type {
   DebugLogLine,
@@ -55,7 +57,6 @@ const emit = defineEmits<{
 const s = useSerialDebugStore();
 const { t } = useI18n();
 const lineRenderer = new SerialDebugLogLineRenderer();
-const hexViewRenderer = new SerialDebugHexViewRenderer();
 const {
   exportNotice,
   exporting,
@@ -84,158 +85,11 @@ watch(
   },
 );
 
-const scrollRef = ref<HTMLDivElement | null>(null);
-
-// ── viewport virtualization (both views) ────────────────────────────────
-// Only the rows inside the viewport — plus OVERSCAN_ROWS above and below so a
-// fast scroll never shows a blank band — are turned into DOM. Rows are
-// fixed-height by construction (`.line` pins line-height and `.text` is
-// `white-space: pre`, so the pane scrolls horizontally instead of wrapping),
-// which makes a row's offset exactly `index * rowHeight` — no per-row
-// measurement, no reading `scrollHeight`.
-//
-// Both views share this machinery; only what a "row" is differs. In the ASCII
-// view a row is a log line, so the row count is the buffer length. In the hex
-// view a row is 16 (or 8 / 32) bytes of the buffer's concatenated byte stream,
-// so the row count comes from the byte index in
-// `SerialDebugHexViewRenderer` — see its doc comment for why log-line indices
-// cannot address hex rows.
-const OVERSCAN_ROWS = 10;
-
-// Inset of the hex dump from the top and bottom of its pane. It used to be the
-// pane's own `p-3`; the vertical half now lives in the row model (added to the
-// spacer height and to the window's translateY) because padding on the scroll
-// box would not be part of `contentHeight` and would offset every row by a
-// constant the model has to know anyway. The horizontal half stays a plain
-// `px-3` on the pane.
-const HEX_DUMP_INSET_Y = 12;
-
-const rowProbeRef = ref<HTMLElement | null>(null);
-const scrollTop = ref(0);
-let savedScrollLeft = 0;
-const viewportHeight = ref(0);
-const measuredRowHeight = ref(0);
-
-// Used until the probe has been measured (first frame) and in environments
-// without a layout engine (happy-dom). ASCII mirrors the `.line` box —
-// line-height 1.5 plus 2 x 0.1875rem of vertical padding. A hex row is a bare
-// `<pre>` line: no padding, and the line-height it inherits from the pane's
-// `text-xs` (4/3, unitless in Tailwind v4, so it tracks the font size).
-function estimateRowHeight(fontSize: number): number {
-  return props.hexView
-    ? Math.round((fontSize * 4) / 3)
-    : Math.round(fontSize * 1.5) + 6;
-}
-
-const rowHeight = computed(
-  () => measuredRowHeight.value || estimateRowHeight(s.logFontSize),
-);
-
-// Row height must never be hard-coded: the font size is user-adjustable
-// (10–18px). The probe is a real row rendered inside the pane it measures (a
-// `.line` for the ASCII view, a one-line `<pre>` for the hex view — the two
-// have different boxes), so it picks up every inherited style change. Only one
-// of the two panes is ever mounted, so both probes can share the ref.
-function measureLayout(): void {
-  const paneEl = scrollRef.value;
-  if (paneEl && paneEl.clientHeight > 0) {
-    viewportHeight.value = paneEl.clientHeight;
-  }
-  // getBoundingClientRect, not offsetHeight: a fractional row height (e.g.
-  // 19.5px at 13px font) rounded to an integer would drift the mounted rows out
-  // of their computed slots across the window.
-  const probeHeight = rowProbeRef.value?.getBoundingClientRect().height ?? 0;
-  if (probeHeight > 0) measuredRowHeight.value = probeHeight;
-}
-
-let resizeObserver: ResizeObserver | null = null;
-watch(
-  [scrollRef, rowProbeRef],
-  ([paneEl, probeEl]) => {
-    if (typeof ResizeObserver === "undefined") return;
-    resizeObserver ??= new ResizeObserver(() => measureLayout());
-    resizeObserver.disconnect();
-    if (paneEl) resizeObserver.observe(paneEl);
-    if (probeEl) resizeObserver.observe(probeEl);
-    measureLayout();
-  },
-  { flush: "post" },
-);
-onUnmounted(() => resizeObserver?.disconnect());
-
-// Font size changed: fall back to the estimate for one frame, then re-measure.
-watch(
-  () => s.logFontSize,
-  () => {
-    measuredRowHeight.value = 0;
-    void nextTick().then(measureLayout);
-  },
-);
-
-// Hex rows are addressed by byte offset, so the count comes from the renderer's
-// index rather than from the buffer length. Reading it also refreshes that index
-// for `hexRendered` below.
-const hexRowCount = computed(() =>
-  props.hexView
-    ? hexViewRenderer.rowCount(displayLines(), props.hexBytesPerRow)
-    : 0,
-);
-
-const totalRows = computed(() =>
-  props.hexView ? hexRowCount.value : displayLines().length,
-);
-const insetTop = computed(() => (props.hexView ? HEX_DUMP_INSET_Y : 0));
-const contentHeight = computed(() =>
-  totalRows.value === 0
-    ? 0
-    : totalRows.value * rowHeight.value + insetTop.value * 2,
-);
-const maxScrollTop = computed(() =>
-  Math.max(0, contentHeight.value - viewportHeight.value),
-);
-
-const visibleRange = computed<{ start: number; end: number }>(() => {
-  const total = totalRows.value;
-  const rh = rowHeight.value;
-  // Content space: row 0 starts `insetTop` below the top of the scroll box.
-  // Ignoring the inset would misplace the window by less than one row, which
-  // the overscan absorbs, but `maxScrollTop` above needs it to be exact.
-  const top = Math.min(
-    Math.max(scrollTop.value - insetTop.value, 0),
-    maxScrollTop.value,
-  );
-  return {
-    start: Math.max(0, Math.floor(top / rh) - OVERSCAN_ROWS),
-    end: Math.min(
-      total,
-      Math.ceil((top + viewportHeight.value) / rh) + OVERSCAN_ROWS,
-    ),
-  };
-});
-
-const windowOffsetY = computed(
-  () => visibleRange.value.start * rowHeight.value + insetTop.value,
-);
-
-function applyScrollTop(el: HTMLElement, top: number): void {
-  // Keep the model in sync with the DOM: a programmatic scrollTop write fires
-  // its `scroll` event asynchronously (and never at all in tests), so the
-  // visible range would otherwise lag a frame behind.
-  //
-  // Read the value back instead of storing the requested one: the DOM clamps a
-  // write to [0, scrollHeight - clientHeight], and a model holding the
-  // unclamped request would compute a window the scrollbar is not actually on.
-  // Callers may therefore ask for any number and let the DOM decide. The
-  // read-back is not an extra reflow — assigning scrollTop already has to
-  // resolve layout to clamp, so the value is there for the taking.
-  el.scrollTop = top;
-  scrollTop.value = el.scrollTop;
-}
-
 // Per-tab scroll lock. Key: activeChipId (null = "All" tab).
 // Each tab maintains its own pause state independently.
 const lockByTab = reactive(new Map<string | null, boolean>());
-let viewActive = true;
+const positions = new Map<string | null, ReadingPosition>();
+let followMatch = false;
 
 const lockAutoScroll = computed({
   get: (): boolean => lockByTab.get(s.activeChipId ?? null) ?? false,
@@ -244,134 +98,128 @@ const lockAutoScroll = computed({
   },
 });
 
-async function scrollToBottom(): Promise<void> {
-  await nextTick();
-  const el = scrollRef.value;
-  if (!viewActive || !el || lockAutoScroll.value) return;
-  // Both panes derive the target from the row model: reading scrollHeight would
-  // force a synchronous layout on every batch.
-  applyScrollTop(el, maxScrollTop.value);
-}
+const {
+  scrollRef,
+  scrollTop,
+  viewportHeight,
+  viewActive,
+  rowHeight,
+  contentHeight,
+  maxScrollTop,
+  visibleRange,
+  windowOffsetY,
+  hexRendered,
+  position,
+  lineTop,
+  readScroll,
+  applyScrollTop,
+  applyScrollLeft,
+  scrollToBottom,
+} = useLogViewport(props, displayLines, lockAutoScroll);
 
-// Track the newest line id, not the array length: once the visible window is
-// saturated (logWindowLines) the store drops one line off the head for
-// every line it appends, so the length stops changing while new lines keep
-// arriving — a length watcher goes permanently deaf at that point.
-watch(
-  () => {
-    const current = displayLines();
-    return current[current.length - 1]?.id ?? -1;
-  },
-  () => {
-    void scrollToBottom();
-  },
-);
-
-// Tab change: scroll to bottom for the newly active tab (respects its own lock state).
+// Switching tabs shares one DOM scroller. A locked tab retains its own logical
+// position, even if the other tab has a different number of results.
+watch(scrollTop, () => {
+  if (lockAutoScroll.value) positions.set(s.activeChipId, position());
+});
 watch(
   () => s.activeChipId,
-  () => {
-    void scrollToBottom();
+  async (id) => {
+    // A find result in the previous tab must not pin the new results page.
+    followMatch = false;
+    const anchor = positions.get(id);
+    if (!lockAutoScroll.value || !anchor) return;
+    await nextTick();
+    if (s.activeChipId === id && scrollRef.value)
+      applyScrollTop(scrollRef.value, lineTop(anchor.index, anchor.fraction));
   },
 );
-
-// hexView toggle swaps the scrollRef DOM node (v-if/v-else); scroll into the new
-// element. The row box differs between the two panes, so drop the measurement
-// and let the new pane's probe re-measure (the estimate covers the gap frame).
 watch(
-  () => props.hexView,
-  () => {
-    measuredRowHeight.value = 0;
-    void nextTick().then(measureLayout);
-    void scrollToBottom();
+  () => s.watchChips.map((c) => c.id),
+  (ids) => {
+    for (const id of lockByTab.keys())
+      if (id && !ids.includes(id)) {
+        lockByTab.delete(id);
+        positions.delete(id);
+      }
   },
 );
-
-// Layout changes (font size, search bar open/close) shift scrollHeight or clientHeight,
-// which can fire a spurious scroll event that falsely locks auto-scroll.
-// Capture the lock state before the DOM update and restore it after.
-function watchLayoutChange(source: () => unknown): void {
-  watch(
-    source,
-    () => {
-      const wasLocked = lockAutoScroll.value;
-      void nextTick().then(() => {
-        if (!wasLocked) {
-          lockAutoScroll.value = false;
-          void scrollToBottom();
-        }
-      });
-    },
-    { flush: "sync" },
-  );
+async function selectTab(id: string | null) {
+  if (id === s.activeChipId) return;
+  const pinned = !!id && !!lockByTab.get(id);
+  await s.setActiveChip(id, pinned);
 }
-
-watchLayoutChange(() => s.logFontSize);
-// A different bytesPerRow re-cuts the byte stream into a different number of
-// rows, so the whole scroll extent changes under the viewport.
-watchLayoutChange(() => props.hexBytesPerRow);
-
-function onScroll(): void {
-  const el = scrollRef.value;
-  if (!el) return;
-  if (!viewActive) return;
-  savedScrollLeft = el.scrollLeft;
-  scrollTop.value = el.scrollTop;
-  if (el.clientHeight > 0) viewportHeight.value = el.clientHeight;
-  lockAutoScroll.value =
-    (manualPause.value && !s.activeChipId) ||
-    s.historyMode ||
-    (s.activeFilterPinned && s.activeChipId !== null) ||
-    maxScrollTop.value - scrollTop.value >= 80;
-  if (!s.activeChipId && !s.historyMode) {
-    if (lockAutoScroll.value && !pausedLiveLines.value)
-      pausedLiveLines.value = [...s.activeDisplayLines()];
-    else if (!lockAutoScroll.value && pausedLiveLines.value) {
-      pausedLiveLines.value = null;
-      void scrollToBottom();
-    }
-  } else if (s.activeChipId && lockAutoScroll.value)
-    s.activeFilterPinned = true;
-  void onScrollEdge();
-}
-
-// The badge is the only exit from a paged-back pane now, so it has to say which
-// of the two things it does: unlock the live tail, or leave the older window the
-// tab is parked on (the archive window on "All", older matches on a filter tab).
-const scrollBadgeKey = computed(() =>
-  (activeChip.value ? s.activeFilterPinned : s.historyMode)
-    ? "serialDebug.log.backToLive"
-    : "serialDebug.log.pausedScroll",
-);
 
 const manualPause = ref(false);
 const pauseAt = ref(0);
+const pendingCount = computed(() =>
+  Math.max(0, s.receivedLineCount - pauseAt.value),
+);
+function holdPosition() {
+  lockAutoScroll.value = true;
+  positions.set(s.activeChipId, position());
+  if (s.activeChipId) {
+    s.activeFilterPinned = true;
+  } else if (!s.historyMode && !pausedLiveLines.value) {
+    pauseAt.value = s.receivedLineCount;
+    pausedLiveLines.value = [...s.activeDisplayLines()];
+  }
+}
 function pauseDisplay() {
   manualPause.value = true;
-  lockAutoScroll.value = true;
-  pauseAt.value = s.receivedLineCount;
-  pausedLiveLines.value = [...s.activeDisplayLines()];
+  holdPosition();
 }
+
+function onScroll(): void {
+  const el = scrollRef.value;
+  if (!el || !viewActive.value) return;
+  const previous = scrollTop.value;
+  const direction = readScroll(el);
+  if (!direction) return;
+  followMatch = false;
+  if (direction === "horizontal") return;
+  const up = scrollTop.value <= previous;
+  const bottom = maxScrollTop.value - scrollTop.value <= 1;
+  if (!s.activeChipId && (manualPause.value || s.historyMode)) {
+    lockAutoScroll.value = true;
+  } else if (!bottom) {
+    holdPosition();
+  } else if (lockAutoScroll.value && !up) {
+    void resumeScroll();
+    return;
+  }
+  if (maxScrollTop.value > 0 && !(bottom && up)) void onScrollEdge(up);
+}
+
 async function resumeScroll(): Promise<void> {
+  followMatch = false;
   if (!s.activeChipId) manualPause.value = false;
   // Without these the badge would scroll to the bottom of the *paged-back*
   // window instead of to the live tail — the buffer under the pane is a
   // different one, and on a filter tab it is pinned against the live refresh.
-  if (s.historyMode) s.exitHistoryMode();
-  pausedLiveLines.value = null;
-  if (s.activeFilterPinned) {
+  const id = s.activeChipId;
+  if (!id) {
+    if (s.historyMode || s.historyLoading || s.historyError)
+      s.exitHistoryMode();
+    pausedLiveLines.value = null;
+  } else if (s.activeFilterPinned) {
     await s.loadActiveFilterTail();
-    if (s.filterReadError) return;
+    if (id !== s.activeChipId || s.filterReadError) return;
   }
-  historyNotice.value = "";
-  contextReturn.value = null;
+  if (!id) {
+    historyNotice.value = "";
+    contextReturn.value = null;
+  }
   lockAutoScroll.value = false;
+  positions.delete(id);
   await scrollToBottom();
 }
 
 const historyNotice = ref("");
 const searchNotice = ref("");
-const contextReturn = ref<{ id: string; top: number } | null>(null);
+const contextReturn = ref<{ id: string; position: ReadingPosition } | null>(
+  null,
+);
 const contextSourceId = ref<string | null>(null);
 const historyReceivedAt = ref(0);
 let retryHistory: "entry" | "start" | "older" | "newer" | "context" = "entry";
@@ -389,6 +237,7 @@ watch(
     contextSourceId.value = null;
     manualPause.value = false;
     lockByTab.clear();
+    positions.clear();
     pausedLiveLines.value = null;
   },
 );
@@ -421,14 +270,13 @@ async function showContext(): Promise<void> {
   const items = displayLines();
   const match = currentMatchLineId.value;
   const line =
-    items.find((item) => item.id === match) ??
-    items[props.hexView ? 0 : Math.floor(scrollTop.value / rowHeight.value)];
+    items.find((item) => item.id === match) ?? items[position().index];
   if (!id || !line?.archiveLineNo) return;
   const contextLineNo = line.archiveLineNo;
   contextSourceId.value = id;
   retryHistory = "context";
   const revision = s.archiveSessionRevision;
-  const top = scrollTop.value;
+  const anchor = position();
   s.activeFilterPinned = true;
   if (
     !(await s.jumpToLine(
@@ -436,23 +284,16 @@ async function showContext(): Promise<void> {
       () =>
         revision === s.archiveSessionRevision &&
         s.activeChipId === id &&
-        viewActive,
+        viewActive.value,
     ))
   )
     return;
-  contextReturn.value = { id, top };
+  contextReturn.value = { id, position: anchor };
   lockByTab.set(null, true);
   await s.setActiveChip(null);
   await nextTick();
-  const row = props.hexView
-    ? hexViewRenderer.rowOfLine(
-        displayLines(),
-        props.hexBytesPerRow,
-        s.historyEntryOffsetLines,
-      )
-    : s.historyEntryOffsetLines;
   if (scrollRef.value)
-    applyScrollTop(scrollRef.value, row * rowHeight.value + insetTop.value);
+    applyScrollTop(scrollRef.value, lineTop(s.historyEntryOffsetLines));
 }
 async function backToResults(): Promise<void> {
   const previous = contextReturn.value;
@@ -462,11 +303,16 @@ async function backToResults(): Promise<void> {
   lockByTab.set(previous.id, true);
   await s.setActiveChip(previous.id, true);
   await nextTick();
-  if (scrollRef.value) applyScrollTop(scrollRef.value, previous.top);
+  if (scrollRef.value)
+    applyScrollTop(
+      scrollRef.value,
+      lineTop(previous.position.index, previous.position.fraction),
+    );
 }
 async function retryRead(): Promise<void> {
   if (s.filterReadError) {
     if (s.filterRetryKind === "older") await loadOlderFilterMatchesAtTop();
+    else if (lockAutoScroll.value) await resumeScroll();
     else await s.loadActiveFilterTail();
   } else if (retryHistory === "start") await startHistory();
   else if (retryHistory === "older") await loadOlderHistoryAtTop();
@@ -481,58 +327,39 @@ async function retryRead(): Promise<void> {
 // returns to the live buffer. The two buffers are never concatenated — see
 // `useSerialDebugHistory` for why that is not merely a simplification.
 
-/**
- * How far the content above the viewport moved when `prepended` lines were
- * added at the head. In the ASCII view a row *is* a log line, so it is the line
- * count; in the hex view a row is `bytesPerRow` bytes of the concatenated byte
- * stream, so the answer is the row the previous first line — now at index
- * `prepended` — starts on.
- *
- * Read off the *new* buffer rather than as a `totalRows` delta on purpose: the
- * same step may also trim the window's tail to stay within budget, and a tail
- * trim shortens contentHeight below the viewport, where it must not be
- * compensated for. When nothing is trimmed the two agree to within the ≤1 row
- * of jitter a non-row-aligned byte prefix causes anyway.
- */
-function headRowsForPrepend(prepended: number): number {
-  return props.hexView
-    ? hexViewRenderer.rowOfLine(displayLines(), props.hexBytesPerRow, prepended)
-    : prepended;
-}
-
-/** Keep the line that was at `beforeTop` where it is after a head-side change. */
-function compensateScroll(
-  el: HTMLElement,
-  beforeTop: number,
-  rows: number,
-): void {
-  applyScrollTop(el, beforeTop + rows * rowHeight.value);
-}
-
-async function enterHistory(): Promise<void> {
+async function enterHistory(automatic = false): Promise<void> {
   retryHistory = "entry";
   const el = scrollRef.value;
-  if (!el) return;
+  if (!el || s.historyLoading) return;
   const wasLocked = lockAutoScroll.value;
+  const anchor = position();
+  const distance =
+    displayLines().length -
+    anchor.index +
+    (pausedLiveLines.value ? pendingCount.value : 0);
+  const revision = s.archiveSessionRevision;
   historyNotice.value = "";
-  // Explicit, not incidental: the mode switch changes the id of the last line,
-  // which is exactly what the follow-tail watcher tracks, so it fires once on
-  // the switch. `scrollToBottom` bails out while the lock is set.
   lockAutoScroll.value = true;
-  const entered = await s.enterHistoryMode(s.lines.length);
+  const entered = await s.enterHistoryMode(
+    distance,
+    automatic ? distance + anchor.index : 0,
+  );
+  if (
+    revision !== s.archiveSessionRevision ||
+    s.activeChipId ||
+    !lockAutoScroll.value
+  )
+    return;
   if (!entered) {
-    if (!s.historyError)
+    if (!automatic && !s.historyError)
       historyNotice.value = t("serialDebug.log.historyEmpty");
     lockAutoScroll.value = wasLocked;
     return;
   }
   pausedLiveLines.value = null;
+  manualPause.value = false;
   await nextTick();
-  const offset = s.historyEntryOffsetLines;
-  const row = props.hexView
-    ? hexViewRenderer.rowOfLine(displayLines(), props.hexBytesPerRow, offset)
-    : offset;
-  applyScrollTop(el, row * rowHeight.value + insetTop.value);
+  applyScrollTop(el, lineTop(s.historyEntryOffsetLines, anchor.fraction));
 }
 
 async function loadOlderHistoryAtTop(): Promise<void> {
@@ -540,46 +367,26 @@ async function loadOlderHistoryAtTop(): Promise<void> {
   const el = scrollRef.value;
   if (!el) return;
   const { prepended, reanchored } = await s.loadOlderHistory();
-  if (!prepended && !reanchored) return;
+  if ((!prepended && !reanchored) || s.activeChipId) return;
   await nextTick();
-  // A re-anchor replaced the window instead of extending it, so there is no
-  // old position to preserve; show the top of what was loaded.
-  if (reanchored) {
-    applyScrollTop(el, 0);
-    return;
-  }
-  compensateScroll(el, scrollTop.value, headRowsForPrepend(prepended));
+  applyScrollTop(
+    el,
+    reanchored ? 0 : scrollTop.value + lineTop(prepended) - lineTop(0),
+  );
 }
 
 async function loadNewerHistoryAtBottom(): Promise<void> {
   retryHistory = "newer";
   const el = scrollRef.value;
   if (!el) return;
-  const before = displayLines();
+  const anchor = position();
   const dropped = await s.loadNewerHistory();
-  // Appended rows land below the viewport; only what left the head moves it.
-  if (dropped <= 0) return;
-  const rows = props.hexView
-    ? hexViewRenderer.rowOfLine(before, props.hexBytesPerRow, dropped)
-    : dropped;
+  if (!dropped || s.activeChipId) return;
   await nextTick();
-  compensateScroll(el, scrollTop.value, -rows);
-}
-
-/**
- * Back at the bottom of a paged-back filter tab: put the window on the newest
- * matches and start following them again. The All tab instead stays in history
- * until Back to live is selected.
- *
- * The scroll position is re-applied by hand because the window shrinks back to
- * one page here — the follow-tail watcher only fires when the id of the *last*
- * line changes, and re-anchoring on the tail usually leaves that line untouched.
- */
-async function reanchorFilterTailAtBottom(): Promise<void> {
-  await s.loadActiveFilterTail();
-  await nextTick();
-  const el = scrollRef.value;
-  if (el) applyScrollTop(el, maxScrollTop.value);
+  applyScrollTop(
+    el,
+    lineTop(Math.max(0, anchor.index - dropped), anchor.fraction),
+  );
 }
 
 async function loadOlderFilterMatchesAtTop(): Promise<void> {
@@ -587,7 +394,7 @@ async function loadOlderFilterMatchesAtTop(): Promise<void> {
   const prepended = await s.loadOlderActiveFilterMatches();
   if (prepended <= 0 || !el) return;
   await nextTick();
-  compensateScroll(el, scrollTop.value, headRowsForPrepend(prepended));
+  applyScrollTop(el, scrollTop.value + lineTop(prepended) - lineTop(0));
 }
 
 /**
@@ -596,41 +403,28 @@ async function loadOlderFilterMatchesAtTop(): Promise<void> {
  * `scrollTop` away from the edge once it lands, and by the end stops
  * (`historyAtSessionStart` / `historyAtArchiveEnd` / `activeFilterFullyLoaded`).
  */
-async function onScrollEdge(): Promise<void> {
+async function onScrollEdge(up: boolean): Promise<void> {
   if (s.historyLoading || (s.activeChipId ? s.filterReadError : s.historyError))
     return;
-  // Not scrollable at all: there is no "the user scrolled up" to react to, and
-  // entering history mode here would lock auto-scroll for no reason.
-  if (maxScrollTop.value <= 0) return;
-  // Filter tabs page backwards through their own match list, not the archive
-  // window, so their top and bottom edges use the match paging operations.
-  if (s.activeChipId !== null) {
-    if (scrollTop.value <= rowHeight.value * 6) {
-      if (!s.activeFilterLoading && !s.activeFilterFullyLoaded) {
+  const threshold = rowHeight.value * 6;
+  if (up && scrollTop.value <= threshold) {
+    if (s.activeChipId) {
+      if (!s.activeFilterLoading && !s.activeFilterFullyLoaded)
         await loadOlderFilterMatchesAtTop();
-      }
-      return;
+    } else if (s.historyMode) {
+      if (!s.historyAtSessionStart) await loadOlderHistoryAtTop();
+    } else if (!manualPause.value) {
+      await enterHistory(true);
     }
-    if (
-      maxScrollTop.value - scrollTop.value <= rowHeight.value * 6 &&
-      s.activeFilterPinned &&
-      !s.activeFilterLoading
-    ) {
-      await reanchorFilterTailAtBottom();
-    }
-    return;
+  } else if (
+    !up &&
+    !s.activeChipId &&
+    s.historyMode &&
+    !s.historyAtArchiveEnd &&
+    maxScrollTop.value - scrollTop.value <= threshold
+  ) {
+    await loadNewerHistoryAtBottom();
   }
-  if (scrollTop.value <= rowHeight.value * 6) {
-    if (!s.historyMode) {
-      await enterHistory();
-    } else if (!s.historyAtSessionStart) {
-      await loadOlderHistoryAtTop();
-    }
-    return;
-  }
-  if (!s.historyMode) return;
-  if (maxScrollTop.value - scrollTop.value > rowHeight.value * 6) return;
-  if (!s.historyAtArchiveEnd) await loadNewerHistoryAtBottom();
 }
 
 /**
@@ -639,36 +433,30 @@ async function onScrollEdge(): Promise<void> {
  * backed, with an authoritative count and its own tab), so offer that instead of
  * building a second scan pipeline.
  */
+const searchingSession = ref(false);
 async function searchWholeSession(): Promise<void> {
   const keyword = searchText.value.trim();
-  if (!keyword) return;
+  if (!keyword || searchingSession.value) return;
+  searchingSession.value = true;
   searchNotice.value = "";
   try {
     const existing = s.watchChips.find(
       (c) => c.keyword === keyword && !c.useRegex,
     );
-    if (existing) await s.setActiveChip(existing.id);
-    else if ((await s.addChip(keyword, false)) !== "ok") return;
+    if (existing) await selectTab(existing.id);
+    else if ((await s.addChip(keyword, false)) !== "ok") {
+      searchNotice.value = t("serialDebug.chip.dupWarning");
+      return;
+    }
     closeSearch();
   } catch (e) {
     searchNotice.value = t("serialDebug.search.failed", {
       msg: e instanceof Error ? e.message : String(e),
     });
+  } finally {
+    searchingSession.value = false;
   }
 }
-
-// Only the windowed rows are formatted, and the result is byte-identical to the
-// matching slice of the full-buffer dump — the view stays one continuous dump.
-const hexRendered = computed(() => {
-  if (!props.hexView) return null;
-  const { start, end } = visibleRange.value;
-  return hexViewRenderer.renderRows(
-    displayLines(),
-    props.hexBytesPerRow,
-    start,
-    end,
-  );
-});
 
 function spanStyle(style: AnsiStyle): Record<string, string | undefined> {
   return {
@@ -764,33 +552,46 @@ function dismissCtx(restore = false): void {
   if (restore) containerRef.value?.focus();
 }
 
-let savedScrollTop: number | null = null;
-
 onDeactivated(() => {
   ctxMenu.value = null;
-  // KeepAlive may detach the pane before this hook, leaving DOM scrollTop at 0.
-  savedScrollTop = scrollTop.value;
-  viewActive = false;
-});
-
-onActivated(async () => {
-  await nextTick();
-  const el = scrollRef.value;
-  if (!el) return;
-  measureLayout();
-  if (lockAutoScroll.value && savedScrollTop !== null) {
-    applyScrollTop(el, savedScrollTop);
-  } else if (!lockAutoScroll.value) {
-    applyScrollTop(el, maxScrollTop.value);
-  }
-  savedScrollTop = null;
-  el.scrollLeft = savedScrollLeft;
-  viewActive = true;
+  closeOptions();
 });
 
 const containerRef = ref<HTMLDivElement | null>(null);
 const searchOpen = ref(false);
-watchLayoutChange(() => searchOpen.value);
+const exportOptions = ref<HTMLDetailsElement>();
+function closeOptions(restore = false) {
+  if (!exportOptions.value?.open) return;
+  exportOptions.value.open = false;
+  if (restore) exportOptions.value.querySelector("summary")?.focus();
+}
+function outsideOptions(event: Event) {
+  if (!exportOptions.value?.contains(event.target as Node)) closeOptions();
+}
+function onFindShortcut(event: KeyboardEvent) {
+  if (
+    !viewActive.value ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    !(event.ctrlKey || event.metaKey) ||
+    event.key.toLowerCase() !== "f" ||
+    document.querySelector("dialog[open], [aria-modal=true]")
+  )
+    return;
+  event.preventDefault();
+  void openSearch();
+}
+onMounted(() => {
+  document.addEventListener("keydown", onFindShortcut);
+  document.addEventListener("pointerdown", outsideOptions);
+  document.addEventListener("focusin", outsideOptions);
+});
+onUnmounted(() => {
+  document.removeEventListener("keydown", onFindShortcut);
+  document.removeEventListener("pointerdown", outsideOptions);
+  document.removeEventListener("focusin", outsideOptions);
+});
+
 const searchText = ref("");
 const searchIndex = ref(0);
 const searchInputRef = ref<HTMLInputElement | null>(null);
@@ -847,6 +648,7 @@ const currentMatchLineId = computed<number | null>(() => {
 });
 
 watch(searchText, () => {
+  followMatch = false;
   searchIndex.value = 0;
   void scrollToMatch();
 });
@@ -862,6 +664,7 @@ async function openSearch(): Promise<void> {
 
 function closeSearch(): void {
   searchOpen.value = false;
+  searchNotice.value = "";
   searchText.value = "";
   searchIndex.value = 0;
   containerRef.value?.focus();
@@ -884,26 +687,57 @@ async function scrollToMatch(): Promise<void> {
   if (!el) return;
   const lines = displayLines();
   const index = lines.findIndex((line) => line.id === id);
-  if (index < 0) return;
-  const rh = rowHeight.value;
-  // In the hex view a scroll offset is a byte offset, not a line index: map the
-  // matched line to the hex row its first byte lands on.
-  const row = props.hexView
-    ? hexViewRenderer.rowOfLine(lines, props.hexBytesPerRow, index)
-    : index;
-  const rowTop = row * rh + insetTop.value;
+  if (index < 0 || id !== currentMatchLineId.value || !viewActive.value) return;
+  followMatch = true;
+  const rowTop = lineTop(index);
   const current = scrollTop.value;
-  // Equivalent of scrollIntoView({ block: "nearest" }): only move when the row
-  // sits outside the viewport.
-  let next = current;
-  if (rowTop < current) {
-    next = rowTop;
-  } else if (rowTop + rh > current + viewportHeight.value) {
-    next = rowTop + rh - viewportHeight.value;
+  const height = rowHeight.value;
+  if (rowTop < current || rowTop + height > current + viewportHeight.value) {
+    holdPosition();
+    applyScrollTop(
+      el,
+      rowTop < current ? rowTop : rowTop + height - viewportHeight.value,
+    );
   }
-  if (next === current) return;
-  applyScrollTop(el, next);
+  await nextTick();
+  revealMatch();
 }
+
+// A match can be several screens into one logical line. First mount the line,
+// then expose the actual highlighted text, including behind a sticky prefix.
+function revealMatch() {
+  if (!followMatch) return;
+  const el = scrollRef.value;
+  const mark = el?.querySelector<HTMLElement>(".line-search-current mark");
+  if (!el || !mark) return;
+  const box = el.getBoundingClientRect();
+  const hit = mark.getClientRects()[0];
+  if (!hit || !box.height) return;
+  if (hit.top < box.top || hit.bottom > box.top + el.clientHeight) {
+    holdPosition();
+    applyScrollTop(el, el.scrollTop + hit.top - box.top - el.clientHeight / 2);
+  }
+  if (!s.wrapLines) {
+    const prefix = mark.closest(".line")?.querySelector(".prefix");
+    const left = (prefix?.getBoundingClientRect().right ?? box.left) + 10;
+    if (hit.left < left || hit.right > box.left + el.clientWidth)
+      applyScrollLeft(el, el.scrollLeft + hit.left - left - 12);
+  }
+}
+watch(
+  [
+    () => s.wrapLines,
+    () => s.logFontSize,
+    () => s.showTimestamp,
+    () => s.showDirBadge,
+    contentHeight,
+    viewportHeight,
+  ],
+  () => {
+    if (followMatch && searchQuery.value && viewActive.value)
+      void nextTick(revealMatch);
+  },
+);
 
 function onContainerKeydown(ev: KeyboardEvent): void {
   if (ev.key === "ContextMenu" || (ev.key === "F10" && ev.shiftKey)) {
@@ -917,9 +751,8 @@ function onContainerKeydown(ev: KeyboardEvent): void {
         selected,
       };
     }
-  } else if (ev.ctrlKey && ev.key === "f") {
-    ev.preventDefault();
-    void openSearch();
+  } else {
+    onFindShortcut(ev);
   }
 }
 
@@ -968,30 +801,49 @@ function onSearchKeydown(ev: KeyboardEvent): void {
     <div
       class="log-toolbar flex items-center gap-1.5 border-b border-[var(--ty-border)] px-2 py-1.5"
     >
-      <span class="toolbar-title">{{ t("serialDebug.log.title") }}</span>
+      <button
+        v-if="!hexView"
+        type="button"
+        class="btn-tool"
+        :class="{ 'btn-tool-active': s.wrapLines }"
+        :aria-label="t('serialDebug.log.wrap')"
+        :aria-pressed="s.wrapLines"
+        :title="t('serialDebug.log.wrap')"
+        @click="s.wrapLines = !s.wrapLines"
+      >
+        <FontAwesomeIcon :icon="faTurnDown" class="size-3 shrink-0 rotate-90" />
+        {{ t("serialDebug.log.wrap") }}
+      </button>
 
-      <!-- display toggles: timestamp & direction badge — left side, next to title -->
       <button
         type="button"
         class="btn-tool"
+        v-if="!hexView"
         :class="{ 'btn-tool-active': s.showTimestamp }"
+        :title="t('serialDebug.log.toggleTimestamp')"
         :aria-label="t('serialDebug.log.toggleTimestamp')"
         :aria-pressed="s.showTimestamp"
         @click="s.showTimestamp = !s.showTimestamp"
       >
         <FontAwesomeIcon :icon="['fas', 'clock']" class="size-3 shrink-0" />
-        {{ t("serialDebug.log.toggleTimestamp") }}
+        <span class="prefix-label">{{
+          t("serialDebug.log.toggleTimestamp")
+        }}</span>
       </button>
       <button
         type="button"
         class="btn-tool"
+        v-if="!hexView"
         :class="{ 'btn-tool-active': s.showDirBadge }"
+        :title="t('serialDebug.log.toggleDirBadge')"
         :aria-label="t('serialDebug.log.toggleDirBadge')"
         :aria-pressed="s.showDirBadge"
         @click="s.showDirBadge = !s.showDirBadge"
       >
         <FontAwesomeIcon :icon="['fas', 'tag']" class="size-3 shrink-0" />
-        {{ t("serialDebug.log.toggleDirBadge") }}
+        <span class="prefix-label">{{
+          t("serialDebug.log.toggleDirBadge")
+        }}</span>
       </button>
 
       <button
@@ -1000,7 +852,7 @@ function onSearchKeydown(ev: KeyboardEvent): void {
         class="btn-tool"
         :disabled="s.historyLoading"
         :aria-label="t('serialDebug.log.history')"
-        @click="enterHistory"
+        @click="enterHistory()"
       >
         <FontAwesomeIcon
           :icon="['fas', 'clock-rotate-left']"
@@ -1009,60 +861,41 @@ function onSearchKeydown(ev: KeyboardEvent): void {
         {{ t("serialDebug.log.history") }}
       </button>
       <button
-        v-if="!lockAutoScroll && !activeChip"
+        v-if="!activeChip || lockAutoScroll"
         type="button"
-        class="btn-tool"
-        :aria-label="t('serialDebug.tools.pause')"
-        :title="t('serialDebug.tools.pause')"
-        @click="pauseDisplay"
+        :class="lockAutoScroll ? 'paused-badge' : 'btn-tool'"
+        :aria-label="
+          t(
+            lockAutoScroll
+              ? 'serialDebug.log.backToLive'
+              : 'serialDebug.tools.pause',
+          )
+        "
+        :title="
+          t(
+            lockAutoScroll
+              ? 'serialDebug.log.backToLive'
+              : 'serialDebug.tools.pause',
+          )
+        "
+        @click="lockAutoScroll ? resumeScroll() : pauseDisplay()"
       >
-        <FontAwesomeIcon :icon="faPause" class="size-3" />
-      </button>
-      <button
-        v-if="lockAutoScroll"
-        type="button"
-        class="paused-badge"
-        :aria-label="t(scrollBadgeKey)"
-        @click="resumeScroll"
-      >
-        <FontAwesomeIcon
-          :icon="['fas', 'arrow-down']"
-          class="size-3 shrink-0"
-        />
-        {{ t(scrollBadgeKey)
-        }}<span v-if="manualPause && !activeChip"
-          >+{{ Math.max(0, s.receivedLineCount - pauseAt) }}</span
-        >
+        <template v-if="lockAutoScroll">
+          <FontAwesomeIcon
+            :icon="['fas', 'arrow-down']"
+            class="size-3 shrink-0"
+          />
+          {{ t("serialDebug.log.backToLive") }}
+          <span v-if="!activeChip && !s.historyMode && pendingCount"
+            >+{{ pendingCount }}</span
+          >
+        </template>
+        <FontAwesomeIcon v-else :icon="faPause" class="size-3" />
       </button>
 
       <div
         class="log-actions ml-auto flex min-w-0 flex-wrap items-center gap-1"
       >
-        <!-- auto-save toggle. Green tracks the *setting*, the label tracks
-             whether a file is actually being written (needs an open port). -->
-        <button
-          type="button"
-          class="autosave-toggle"
-          :class="{ 'autosave-toggle--on': s.autoSave }"
-          :disabled="!isTauriRuntime()"
-          :aria-pressed="s.autoSave"
-          :aria-label="t('serialDebug.autoSave.label')"
-          @click="s.setAutoSaveEnabled(!s.autoSave)"
-        >
-          <FontAwesomeIcon
-            :icon="s.sessionAutoSavePath ? faCircleNotch : faFloppyDisk"
-            class="size-3 shrink-0"
-            :class="{ 'fa-spin': s.sessionAutoSavePath }"
-          />
-          {{
-            s.sessionAutoSavePath
-              ? t("serialDebug.autoSave.active")
-              : t("serialDebug.autoSave.off")
-          }}
-        </button>
-
-        <span class="toolbar-divider" />
-
         <!-- font size stepper -->
         <div class="font-size-stepper">
           <button
@@ -1102,7 +935,8 @@ function onSearchKeydown(ev: KeyboardEvent): void {
           class="btn-tool"
           :class="{ 'btn-tool-active': searchOpen }"
           :aria-label="t('serialDebug.log.filterToggle')"
-          @click="openSearch"
+          :aria-expanded="searchOpen"
+          @click="searchOpen ? closeSearch() : openSearch()"
         >
           <FontAwesomeIcon
             :icon="['fas', 'magnifying-glass']"
@@ -1113,17 +947,6 @@ function onSearchKeydown(ev: KeyboardEvent): void {
 
         <span class="toolbar-divider" />
 
-        <button
-          v-if="!activeChip"
-          type="button"
-          class="btn-tool"
-          :disabled="exporting || !s.rxBytes"
-          :title="t('serialDebug.tools.raw')"
-          :aria-label="t('serialDebug.tools.raw')"
-          @click="saveLog(true)"
-        >
-          RX.bin
-        </button>
         <!-- action group: save & clear -->
         <button
           type="button"
@@ -1143,6 +966,67 @@ function onSearchKeydown(ev: KeyboardEvent): void {
               : t("serialDebug.log.saveLog")
           }}
         </button>
+        <details
+          ref="exportOptions"
+          class="export-options"
+          @keydown.esc.stop.prevent="closeOptions(true)"
+        >
+          <summary
+            :aria-label="t('serialDebug.log.saveOptions')"
+            :class="{ saving: s.sessionAutoSavePath }"
+            :title="
+              t(
+                s.sessionAutoSavePath
+                  ? 'serialDebug.autoSave.active'
+                  : 'serialDebug.log.saveOptions',
+              )
+            "
+          >
+            <FontAwesomeIcon
+              v-if="s.sessionAutoSavePath"
+              :icon="faFloppyDisk"
+              class="size-3"
+            />
+            <FontAwesomeIcon :icon="faChevronDown" class="size-3" />
+          </summary>
+          <div class="export-menu">
+            <button
+              type="button"
+              class="autosave-toggle"
+              :class="{ 'autosave-toggle--on': s.autoSave }"
+              :disabled="!isTauriRuntime()"
+              :aria-pressed="s.autoSave"
+              :aria-label="t('serialDebug.autoSave.label')"
+              @click="s.setAutoSaveEnabled(!s.autoSave)"
+            >
+              <FontAwesomeIcon
+                :icon="s.sessionAutoSavePath ? faCircleNotch : faFloppyDisk"
+                class="size-3 shrink-0"
+                :class="{ 'fa-spin': s.sessionAutoSavePath }"
+              />
+              {{
+                s.sessionAutoSavePath
+                  ? t("serialDebug.autoSave.active")
+                  : t("serialDebug.autoSave.off")
+              }}
+            </button>
+
+            <button
+              v-if="!activeChip"
+              type="button"
+              class="btn-tool"
+              :disabled="exporting || !s.rxBytes"
+              :title="t('serialDebug.tools.raw')"
+              :aria-label="t('serialDebug.tools.raw')"
+              @click="
+                closeOptions(true);
+                saveLog(true);
+              "
+            >
+              {{ t("serialDebug.tools.raw") }}
+            </button>
+          </div>
+        </details>
         <button
           type="button"
           class="btn-tool"
@@ -1160,7 +1044,13 @@ function onSearchKeydown(ev: KeyboardEvent): void {
 
     <div v-if="s.historyMode && !activeChip" class="history-status">
       <div class="history-position">
-        <strong>{{ t("serialDebug.log.historyReading") }}</strong>
+        <strong role="status">{{
+          t(
+            s.historyLoading
+              ? "serialDebug.log.historyLoading"
+              : "serialDebug.log.historyReading",
+          )
+        }}</strong>
         <span>{{
           t("serialDebug.log.historyRange", {
             start: s.historyStartLineNo,
@@ -1187,9 +1077,6 @@ function onSearchKeydown(ev: KeyboardEvent): void {
           @click="startHistory"
         >
           {{ t("serialDebug.log.sessionStart") }}
-        </button>
-        <button type="button" class="btn-tool" @click="openSearch">
-          {{ t("serialDebug.log.filterToggle") }}
         </button>
         <button
           v-if="contextReturn"
@@ -1226,52 +1113,39 @@ function onSearchKeydown(ev: KeyboardEvent): void {
     >
       {{ historyNotice || searchNotice }}
     </p>
-    <div
-      v-if="s.historyMode && !activeChip"
-      class="history-load-state"
-      role="status"
-    >
-      {{
-        t(
-          s.historyLoading
-            ? "serialDebug.log.historyLoading"
-            : "serialDebug.log.historyReady",
-        )
-      }}
-    </div>
-
     <!-- chip bar -->
-    <SerialDebugChipBar />
-
-    <div v-if="activeChip" class="history-controls filter-context">
-      <button
-        type="button"
-        class="btn-tool"
-        :disabled="!displayLines().length || s.historyLoading"
-        @click="showContext"
-      >
-        {{ t("serialDebug.search.context") }}
-      </button>
-    </div>
-    <!-- Older matches load themselves when the pane reaches the top; this only
-         says so, and says when a read is in flight. Rendered on the same
-         condition as before (not only while loading) so it appears and
-         disappears once per tab, never on every page — a strip that came and
-         went mid-read would resize the pane under the scroll compensation. -->
-    <div
-      v-if="activeChip && !s.activeFilterFullyLoaded"
-      class="load-hint flex items-center gap-1 border-b border-[var(--ty-border)] px-3 py-1"
-    >
-      <FontAwesomeIcon
-        :icon="s.activeFilterLoading ? faCircleNotch : faArrowUp"
-        class="size-3 shrink-0"
-        :class="{ 'fa-spin': s.activeFilterLoading }"
+    <div class="log-tabs">
+      <SerialDebugChipBar
+        :search-text="searchText"
+        @select="selectTab"
+        @added="closeSearch"
       />
-      {{
-        s.activeFilterLoading
-          ? t("serialDebug.log.loadingOlderMatches")
-          : t("serialDebug.log.scrollForOlderMatches")
-      }}
+
+      <div v-if="activeChip" class="history-controls filter-context">
+        <button
+          type="button"
+          class="btn-tool"
+          :disabled="!displayLines().length || s.historyLoading"
+          @click="showContext"
+        >
+          {{ t("serialDebug.search.context") }}
+        </button>
+      </div>
+      <div
+        v-if="activeChip && !s.activeFilterFullyLoaded"
+        class="load-hint flex items-center gap-1 px-2"
+      >
+        <FontAwesomeIcon
+          :icon="s.activeFilterLoading ? faCircleNotch : faArrowUp"
+          class="size-3 shrink-0"
+          :class="{ 'fa-spin': s.activeFilterLoading }"
+        />
+        {{
+          s.activeFilterLoading
+            ? t("serialDebug.log.loadingOlderMatches")
+            : t("serialDebug.log.scrollForOlderMatches")
+        }}
+      </div>
     </div>
 
     <!-- Ctrl+F search bar -->
@@ -1284,6 +1158,7 @@ function onSearchKeydown(ev: KeyboardEvent): void {
         type="text"
         class="search-input"
         :placeholder="t('serialDebug.search.placeholder')"
+        :aria-label="t('serialDebug.search.placeholder')"
         v-model="searchText"
         @keydown="onSearchKeydown"
       />
@@ -1318,18 +1193,11 @@ function onSearchKeydown(ev: KeyboardEvent): void {
         type="button"
         class="btn-tool"
         :aria-label="t('serialDebug.search.wholeSession')"
+        :disabled="searchingSession"
         @click="searchWholeSession"
       >
         <FontAwesomeIcon :icon="['fas', 'filter']" class="size-3 shrink-0" />
         {{ t("serialDebug.search.wholeSession") }}
-      </button>
-      <button
-        v-if="activeChip"
-        type="button"
-        class="btn-tool"
-        @click="showContext"
-      >
-        {{ t("serialDebug.search.context") }}
       </button>
       <button
         type="button"
@@ -1394,6 +1262,7 @@ function onSearchKeydown(ev: KeyboardEvent): void {
       v-else
       ref="scrollRef"
       class="pane flex-1 overflow-auto font-mono text-xs"
+      :class="{ wrapped: s.wrapLines }"
       :style="{ fontSize: s.logFontSize + 'px' }"
       @scroll="onScroll"
       @contextmenu="onContextMenu"
@@ -1401,9 +1270,9 @@ function onSearchKeydown(ev: KeyboardEvent): void {
       <!-- Row-height probe: an invisible real row, measured so the virtual
            scroller tracks the current font size instead of a hard-coded value. -->
       <div ref="rowProbeRef" class="line line-probe" aria-hidden="true">
-        <span class="prefix">
-          <span class="ts">00:00:00.000</span>
-          <span class="dir-badge">RX</span>
+        <span v-if="s.showTimestamp || s.showDirBadge" class="prefix">
+          <span v-if="s.showTimestamp" class="ts">00:00:00.000</span>
+          <span v-if="s.showDirBadge" class="dir-badge">RX</span>
         </span>
         <span class="text">0</span>
       </div>
@@ -1546,13 +1415,25 @@ function onSearchKeydown(ev: KeyboardEvent): void {
   color: var(--ty-text);
   font-size: 0.75rem;
 }
-.history-load-state {
-  padding: 0.2rem 0.75rem;
-  color: var(--ty-text-muted);
-  font-size: 0.75rem;
+.log-tabs {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--ty-border);
+  background: var(--ty-surface);
+}
+.log-tabs :deep(.tab-bar) {
+  min-width: 0;
+  flex: 1;
+  border-bottom: none;
 }
 .filter-context {
-  padding: 0.2rem 0.75rem;
+  padding: 0 0.25rem;
+}
+.export-options summary.saving {
+  width: auto;
+  display: flex;
+  gap: 0.25rem;
+  color: var(--ty-success);
 }
 /* toolbar */
 .log-toolbar {
@@ -1560,11 +1441,51 @@ function onSearchKeydown(ev: KeyboardEvent): void {
   flex-shrink: 0;
   background: var(--ty-surface);
 }
-.toolbar-title {
-  font-size: 0.8125rem;
-  font-weight: 600;
+.export-options summary {
+  display: grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
   color: var(--ty-text-muted);
-  white-space: nowrap;
+  border-radius: 0.375rem;
+  cursor: pointer;
+  list-style: none;
+}
+.export-options summary::-webkit-details-marker {
+  display: none;
+}
+.export-options[open] summary,
+.export-options summary:hover {
+  background: var(--ty-surface-muted);
+  color: var(--ty-text);
+}
+.export-options {
+  position: relative;
+}
+.export-menu {
+  position: absolute;
+  z-index: 10;
+  right: 0;
+  top: calc(100% + 0.35rem);
+  display: grid;
+  width: max-content;
+  padding: 0.3rem;
+  gap: 0.2rem;
+  background: var(--ty-surface);
+  border: 1px solid var(--ty-border);
+  border-radius: 0.5rem;
+  box-shadow: 0 6px 16px #0002;
+}
+.export-menu button {
+  min-height: 2rem;
+}
+.log-toolbar :is(button, summary):focus-visible,
+.search-bar button:focus-visible {
+  outline: 2px solid var(--ty-primary);
+  outline-offset: 1px;
+}
+.log-toolbar .btn-tool {
+  padding-inline: 0.35rem;
 }
 .toolbar-divider {
   width: 1px;
@@ -1642,7 +1563,10 @@ function onSearchKeydown(ev: KeyboardEvent): void {
   border-color: var(--ty-primary);
 }
 .paused-badge {
-  font-size: 0.7rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.75rem;
   padding: 0.2rem 0.5rem;
   border-radius: 9999px;
   background: color-mix(in srgb, var(--ty-warning) 15%, transparent);
@@ -1754,8 +1678,6 @@ function onSearchKeydown(ev: KeyboardEvent): void {
   padding: 0.1875rem 0.625rem;
   font-size: inherit;
   min-height: calc(1.5em + 0.375rem);
-  /* Fixed row height is what makes index-based virtual scrolling correct;
-     keep this in sync with estimateRowHeight() in the script block. */
   line-height: 1.5;
 }
 .line[data-dir="sys"] {
@@ -1831,15 +1753,36 @@ function onSearchKeydown(ev: KeyboardEvent): void {
   color: var(--ty-text);
 }
 .text {
-  /* `pre`, not `pre-wrap`: soft wrapping would make row heights vary and break
-     the fixed-height row model. Long lines scroll horizontally instead. */
   white-space: pre;
+}
+.pane {
+  overflow-anchor: none;
+  min-height: 0;
+  position: relative;
+}
+.line-probe {
+  width: max-content;
+}
+.wrapped .virt-window {
+  width: 100%;
+}
+.wrapped .virt-window .text {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+  white-space: break-spaces;
+  word-break: normal;
+}
+.wrapped .prefix {
+  align-self: flex-start;
+  height: 1.5em;
+  position: static;
 }
 mark.search-keyword-mark {
   background: #fbbf24;
   color: #1c1917;
   border-radius: 0.125rem;
-  padding: 0 0.1rem;
+  padding: 0;
 }
 .menu-item {
   display: block;
@@ -1857,12 +1800,16 @@ mark.search-keyword-mark {
   .log-actions {
     gap: 3px;
   }
+  .log-toolbar .btn-tool {
+    justify-content: center;
+    min-width: 1.75rem;
+  }
   .log-toolbar .btn-tool,
   .log-toolbar .autosave-toggle {
     padding-inline: 4px;
     min-height: 26px;
   }
-  .toolbar-title,
+  .prefix-label,
   .toolbar-divider {
     display: none;
   }

@@ -89,15 +89,15 @@ describe("filter controls", () => {
     s.watchChips = [
       { id: "one", keyword: "ERROR", useRegex: false, color: "red" },
     ];
-    vi.spyOn(s, "setActiveChip").mockResolvedValue(undefined);
-    mount(ChipBar);
+    const onSelect = vi.fn();
+    mount(ChipBar, { onSelect });
     const chip = host.querySelector(".tab-chip")!;
     const buttons = chip.querySelectorAll("button");
     expect(buttons).toHaveLength(2);
     expect(buttons[0].getAttribute("aria-pressed")).toBe("false");
     expect(buttons[1].getAttribute("aria-label")).toContain("ERROR");
     buttons[0].click();
-    expect(s.setActiveChip).toHaveBeenCalledWith("one");
+    expect(onSelect).toHaveBeenCalledWith("one");
   });
 
   it("shows a failed removal instead of clearing the error when reopening feedback", async () => {

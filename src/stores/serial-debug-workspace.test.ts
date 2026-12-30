@@ -49,6 +49,13 @@ describe("parseSerialDebugWorkspace", () => {
     expect(parseSerialDebugWorkspace({})).toBeNull();
   });
 
+  it("wraps older workspaces by default and remembers an explicit opt-out", () => {
+    expect(parseSerialDebugWorkspace(base())!.wrapLines).toBe(true);
+    expect(
+      parseSerialDebugWorkspace({ ...base(), wrapLines: false })!.wrapLines,
+    ).toBe(false);
+  });
+
   it("parses a valid record unchanged", () => {
     const w = parseSerialDebugWorkspace(base());
     expect(w).not.toBeNull();
