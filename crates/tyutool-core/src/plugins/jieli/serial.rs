@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 use serialport::SerialPort;
 
 use super::{
-    build_jieli_cdb, crc16_ccitt, parse_hex_u32, SC_BLOCK_ERASE_64K, SC_PROBE_CHIP,
-    SC_PROBE_FLASH_ID, SC_READ_FLASH, SC_RESET, SC_SECTOR_ERASE_4K, SC_WRITE_FLASH,
+    build_jieli_cdb, crc16_ccitt, parse_hex_u32, JieliDeviceInfo, JieliDeviceMode,
+    SC_BLOCK_ERASE_64K, SC_PROBE_CHIP, SC_PROBE_FLASH_ID, SC_READ_FLASH, SC_RESET,
+    SC_SECTOR_ERASE_4K, SC_WRITE_FLASH,
 };
 use crate::error::FlashError;
 use crate::flash_event::{FlashEvent, FlashMilestone, FlashPhase};
@@ -437,6 +438,10 @@ pub fn run_serial_reset(port_name: &str, baud: u32, delay_ms: u32) -> Result<(),
 
 /// Probe JieLi device over serial port.
 pub fn run_serial_probe(port_name: &str, baud: u32) -> Result<String, FlashError> {
+    probe_serial(port_name, baud).map(|info| info.cli_text())
+}
+
+pub(super) fn probe_serial(port_name: &str, baud: u32) -> Result<JieliDeviceInfo, FlashError> {
     let mut transport = JlSerialTransport::open(port_name, baud)?;
 
     // Query Chip ID (0x83) - must succeed
@@ -459,40 +464,30 @@ pub fn run_serial_probe(port_name: &str, baud: u32) -> Result<String, FlashError
             ))
         })?;
 
-    let chip_name_raw = String::from_utf8_lossy(&chip_buf)
+    let chip_model = String::from_utf8_lossy(&chip_buf)
         .trim_matches('\0')
         .trim()
         .to_string();
-    let chip_name = if !chip_name_raw.is_empty() {
-        chip_name_raw
-    } else {
-        "Unknown JieLi Device".to_string()
-    };
 
     // Query Flash UUID (0x84)
     let cdb_uuid = build_jieli_cdb(SC_PROBE_FLASH_ID, 0, 16, 0);
     let mut uuid_buf = [0u8; 16];
-    let flash_uuid = if transport
+    let flash_uuid = transport
         .send_cmd(
             &cdb_uuid,
             None,
             Some(&mut uuid_buf),
             Duration::from_millis(1500),
         )
-        .is_ok()
-    {
-        uuid_buf
-            .iter()
-            .map(|b| format!("{:02X}", b))
-            .collect::<String>()
-    } else {
-        "N/A".to_string()
-    };
+        .ok()
+        .map(|_| format!("{:032X}", u128::from_be_bytes(uuid_buf)));
 
-    let mut out = format!("[*] Chip Model: {}\n", chip_name);
-    out.push_str(&format!("[*] Flash UUID: {}\n", flash_uuid));
-
-    Ok(out)
+    Ok(JieliDeviceInfo {
+        mode: JieliDeviceMode::Uart,
+        chip_model,
+        usb_node: None,
+        flash_uuid,
+    })
 }
 
 #[cfg(test)]

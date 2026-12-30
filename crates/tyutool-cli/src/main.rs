@@ -121,7 +121,7 @@ enum Commands {
     },
     /// Dump raw USB/serial metadata for cross-OS survey (JSON).
     UsbPortSurvey,
-    /// Probe target device info (Chip ID, Flash ID, Flash UUID)
+    /// Query a JieLi device label and its Flash UUID when available
     #[command(visible_alias = "info")]
     Probe {
         /// Target port (optional for USB devices like JieLi)
@@ -632,6 +632,14 @@ fn default_log_dir() -> PathBuf {
         .unwrap_or_else(|| tyutool_core::paths::temp_dir(tyutool_core::paths::CLI_ID).join("logs"))
 }
 
+fn file_log_dispatch() -> fern::Dispatch {
+    fern::Dispatch::new()
+        .level(log::LevelFilter::Trace)
+        // The WebSocket protocol trace dumps entire frames, including device
+        // identifiers returned by serve. Keep transport errors and app traces.
+        .level_for("tungstenite::protocol", log::LevelFilter::Info)
+}
+
 fn init_logging(verbose: bool) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let log_dir = default_log_dir();
     std::fs::create_dir_all(&log_dir)?;
@@ -651,12 +659,8 @@ fn init_logging(verbose: bool) -> Result<PathBuf, Box<dyn std::error::Error>> {
         ))
     };
 
-    // File sink captures full developer diagnostics (Trace+) so debug/trace
-    // logs persist per the Logging Contract; the top-level filter stays Info so
-    // stderr (when enabled) is not flooded by trace frames.
-    let file_dispatch = fern::Dispatch::new()
-        .level(log::LevelFilter::Trace)
-        .chain(Box::new(session_writer) as Box<dyn std::io::Write + Send>);
+    let file_dispatch =
+        file_log_dispatch().chain(Box::new(session_writer) as Box<dyn std::io::Write + Send>);
 
     let mut dispatch = fern::Dispatch::new().format(fmt).chain(file_dispatch);
 
@@ -1041,6 +1045,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     use tyutool_core::default_registry;
+
+    #[test]
+    fn log_device_diagnostics_without_websocket_payloads() {
+        let (_, logger) = file_log_dispatch()
+            .chain(Box::new(std::io::sink()) as Box<dyn std::io::Write + Send>)
+            .into_log();
+        let enabled = |target: &str, level| {
+            logger.enabled(&log::Metadata::builder().target(target).level(level).build())
+        };
+        assert!(!enabled("tungstenite::protocol", log::Level::Trace));
+        assert!(!enabled("tungstenite::protocol::frame", log::Level::Trace));
+        assert!(enabled("tungstenite::protocol", log::Level::Warn));
+        assert!(enabled("tyutool_serve", log::Level::Trace));
+    }
 
     #[test]
     fn device_list_matches_registry() {

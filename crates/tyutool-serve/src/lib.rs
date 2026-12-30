@@ -24,6 +24,7 @@ use tokio_tungstenite::{
         Message,
     },
 };
+use tyutool_core::plugins::jieli::{query_device_info, JieliDeviceInfo};
 use tyutool_core::{
     create_serial_debug_state_resilient, device_reset_dtr_rts, list_serial_ports, probe_chip,
     run_job, serial_debug_fail_backfill_if_current, serial_debug_finalize_pending,
@@ -55,6 +56,11 @@ pub enum ClientMessage {
         request_id: Option<String>,
         #[serde(default)]
         port: Option<String>,
+    },
+    JieliDeviceInfo {
+        request_id: String,
+        port: String,
+        baud: u32,
     },
     DeviceReset {
         port: String,
@@ -142,6 +148,10 @@ pub enum ServerMessage {
     ProbeChipResult {
         request_id: Option<String>,
         result: ChipProbeResult,
+    },
+    JieliDeviceInfoResult {
+        request_id: String,
+        result: JieliDeviceInfo,
     },
     DeviceResetResult {
         ok: bool,
@@ -560,6 +570,26 @@ async fn handle_connection_in(
                             detail: Some(format!("probe task join: {err}")),
                         });
                     let _ = tx.send(ServerMessage::ProbeChipResult { result, request_id });
+                });
+            }
+            ClientMessage::JieliDeviceInfo {
+                port,
+                baud,
+                request_id,
+            } => {
+                let tx = sink_tx.clone();
+                tokio::spawn(async move {
+                    let response =
+                        tokio::task::spawn_blocking(move || query_device_info(&port, baud))
+                            .await
+                            .unwrap_or(Err("queryFailed"));
+                    let _ = tx.send(match response {
+                        Ok(result) => ServerMessage::JieliDeviceInfoResult { request_id, result },
+                        Err(message) => ServerMessage::Error {
+                            request_id: Some(request_id),
+                            message: message.into(),
+                        },
+                    });
                 });
             }
             ClientMessage::DeviceReset { port, chip_id } => {
@@ -1378,6 +1408,34 @@ mod tests {
     fn deserialize_list_ports() {
         let msg: ClientMessage = serde_json::from_str(r#"{"type":"list_ports"}"#).unwrap();
         assert!(matches!(msg, ClientMessage::ListPorts));
+    }
+
+    #[test]
+    fn jieli_device_info_preserves_target_and_request_id() {
+        let msg: ClientMessage = serde_json::from_value(serde_json::json!({
+            "type":"jieli_device_info", "port":"COM9", "baud":460800, "request_id":"info-1"
+        }))
+        .unwrap();
+        assert!(
+            matches!(msg, ClientMessage::JieliDeviceInfo { port, baud: 460800, request_id }
+            if port == "COM9" && request_id == "info-1")
+        );
+        let response = ServerMessage::JieliDeviceInfoResult {
+            request_id: "info-1".into(),
+            result: JieliDeviceInfo {
+                mode: tyutool_core::plugins::jieli::JieliDeviceMode::UsbBootloader,
+                chip_model: "JL UBOOT".into(),
+                usb_node: Some("E:".into()),
+                flash_uuid: None,
+            },
+        };
+        assert_eq!(
+            serde_json::to_value(response).unwrap(),
+            serde_json::json!({
+                "type": "jieli_device_info_result", "request_id": "info-1",
+                "result": {"mode":"usbBootloader", "chipModel":"JL UBOOT", "usbNode":"E:"}
+            })
+        );
     }
 
     #[test]

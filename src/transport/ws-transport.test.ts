@@ -323,6 +323,42 @@ it("correlates concurrent probes and cleans up on disconnect", async () => {
   expect(ws.temporaryListenerCount).toBe(0);
 });
 
+it("matches JieLi replies and errors to their request and releases listeners", async () => {
+  const t = new WsTransport();
+  const first = t.jieliDeviceInfo("COM9", 460800);
+  const ws = latest();
+  ws.open();
+  await flush();
+  const request = ws.lastSent as { request_id: string };
+  expect(request).toMatchObject({
+    type: "jieli_device_info",
+    port: "COM9",
+    baud: 460800,
+  });
+  const second = t.jieliDeviceInfo("auto", 921600);
+  await flush();
+  const { request_id } = ws.lastSent as { request_id: string };
+  const result = {
+    chipModel: "JL UDISK",
+    mode: "usbApplication",
+    usbNode: "E:",
+  };
+  ws.recv({ type: "jieli_device_info_result", request_id, result });
+  await expect(second).resolves.toEqual(result);
+  ws.recv({
+    type: "error",
+    request_id: request.request_id,
+    message: "uartFailed",
+  });
+  await expect(first).rejects.toThrow("uartFailed");
+  expect(ws.temporaryListenerCount).toBe(0);
+  const interrupted = t.jieliDeviceInfo("COM9", 460800);
+  await flush();
+  ws.fireClose();
+  await expect(interrupted).rejects.toThrow(/connection closed/);
+  expect(ws.temporaryListenerCount).toBe(0);
+});
+
 describe("deviceReset", () => {
   it("sends a device_reset frame and resolves on ok result", async () => {
     const t = new WsTransport();
@@ -335,6 +371,11 @@ describe("deviceReset", () => {
       type: "device_reset",
       port: "/dev/ttyUSB0",
       chip_id: "BK7231N",
+    });
+    ws.recv({
+      type: "error",
+      request_id: "jieli_device_info-1",
+      message: "usbFailed",
     });
     ws.recv({ type: "device_reset_result", ok: true });
     await expect(p).resolves.toBeUndefined();
@@ -405,6 +446,11 @@ describe("serialDebugDeviceReset", () => {
       chip_id: "T5AI",
     });
 
+    ws.recv({
+      type: "error",
+      request_id: "jieli_device_info-2",
+      message: "uartFailed",
+    });
     ws.recv({ type: "serial_debug_device_reset_result", ok: true });
     await expect(p).resolves.toBeUndefined();
   });

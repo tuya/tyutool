@@ -1,6 +1,6 @@
 # tyutool CLI Reference
 
-> A styled, user-facing version of this reference lives in the [usage guide](../usage-guide/en/cli.html) (`../usage-guide/zh/cli.html` for 中文). This markdown file remains the authoritative source — update it whenever the CLI changes.
+> A styled, user-facing version of this reference lives in the [usage guide](usage-guide/en/cli.html) ([中文](usage-guide/zh/cli.html)). This markdown file remains the authoritative source — update it whenever the CLI changes.
 
 `tyutool` is a command-line tool for flashing, reading, erasing, monitoring, and authorizing Tuya-class IoT devices over UART.
 
@@ -11,7 +11,7 @@
 - [Reading this reference](#reading-this-reference)
 - [Global options](#global-options)
 - [Conventions that apply to every command](#conventions-that-apply-to-every-command)
-- Commands: [`write`](#write--flash-firmware-to-a-device) · [`read`](#read--dump-flash-to-a-file) · [`erase`](#erase--erase-a-flash-region) · [`list-ports`](#list-ports--list-serial-ports) · [`reset`](#reset--hardware-reset-via-dtrrts) · [`monitor`](#monitor--live-serial-monitor) · [`authorize`](#authorize-alias-auth--tuyaopen-device-authorization) · [`update`](#update--self-update-the-binary) · [`serve`](#serve--websocket-server-dev-only) · [`logs`](#logs--inspect-the-session-log-files) · [`completions`](#completions--shell-completion-script) · [`usb-port-survey`](#usb-port-survey--raw-usbserial-metadata)
+- Commands: [`write`](#write--flash-firmware-to-a-device) · [`read`](#read--dump-flash-to-a-file) · [`erase`](#erase--erase-a-flash-region) · [`list-ports`](#list-ports--list-serial-ports) · [`probe`](#probe--query-a-jieli-device) · [`reset`](#reset--hardware-reset-via-dtrrts) · [`monitor`](#monitor--live-serial-monitor) · [`authorize`](#authorize-alias-auth--tuyaopen-device-authorization) · [`update`](#update--self-update-the-binary) · [`serve`](#serve--websocket-server-dev-only) · [`logs`](#logs--inspect-the-session-log-files) · [`completions`](#completions--shell-completion-script) · [`usb-port-survey`](#usb-port-survey--raw-usbserial-metadata)
 - [Device and baud table](#device-and-baud-table)
 - [Output modes](#output-modes)
 - [Exit codes](#exit-codes)
@@ -25,6 +25,7 @@
 | [`read`](#read--dump-flash-to-a-file) | Dump a flash region to a local `.bin` | yes |
 | [`erase`](#erase--erase-a-flash-region) | Erase a flash region | yes |
 | [`list-ports`](#list-ports--list-serial-ports) | List detected serial ports | no |
+| [`probe`](#probe--query-a-jieli-device) (`info`) | Query a JieLi device and its Flash UUID when available | yes |
 | [`reset`](#reset--hardware-reset-via-dtrrts) | Pulse DTR/RTS to reboot the device | yes (no protocol) |
 | [`monitor`](#monitor--live-serial-monitor) | Stream device output, forward your keystrokes | yes (raw UART) |
 | [`authorize`](#authorize-alias-auth--tuyaopen-device-authorization) (`auth`) | Read or write TuyaOpen UUID/AuthKey | yes |
@@ -97,7 +98,7 @@ These four work on every subcommand and may be placed **before or after** it —
 
 | Option | Value | Description |
 |--------|-------|-------------|
-| `--verbose` | none | Also print developer diagnostic logs (`Info` and above) to stderr, and print the log file path at startup. The log file always receives full `Trace`-level detail whether or not you pass this. |
+| `--verbose` | none | Also print developer diagnostics (`Info` and above) to stderr and print the log path at startup. Session files include application traces. WebSocket protocol logging starts at `Info` to keep raw device replies out of the log. |
 | `--plain` | none | Force plain-text output: ASCII only, no spinner, no redrawn progress bar. Already the default when stderr is not a terminal, so you rarely need it by hand — pass it when you want deterministic output *in* a terminal (screenshots, docs, test fixtures). |
 | `-h`, `--help` | none | Print help for the current command and exit 0. |
 | `-V`, `--version` | none | Print `tyutool <version>` and exit 0. Top level only. |
@@ -106,7 +107,7 @@ These four work on every subcommand and may be placed **before or after** it —
 
 ### Port selection
 
-Every device command takes `-p/--port`. When you omit it:
+For JieLi [`probe`](#probe--query-a-jieli-device), omitting `-p/--port` selects native USB. For commands that automatically select a serial port, the choice depends on how many ports are available.
 
 | Ports detected | Behavior |
 |----------------|----------|
@@ -133,10 +134,11 @@ The `0x`/`0X` prefix is optional, hex digits are case-insensitive, and surroundi
 
 ### stdout vs stderr
 
-Everything humans read — the startup banner, progress, phase lines, prompts, monitor banners — goes to **stderr**. Only machine-readable payloads go to **stdout**:
+The startup banner, progress messages and prompts go to **stderr**. The table lists the command output written to **stdout**.
 
 | Command | On stdout |
 |---------|-----------|
+| `probe` / `info` | the device information as text |
 | `list-ports` | the port table, or the JSON array with `--json` |
 | `usb-port-survey` | the JSON array |
 | `completions` | the completion script |
@@ -473,6 +475,22 @@ tyutool list-ports | cut -f1                         # first column, no jq neede
 ```
 
 The banner goes to stderr, so the pipes above need no extra flags. For raw, unfiltered USB metadata use [`usb-port-survey`](#usb-port-survey--raw-usbserial-metadata).
+
+---
+
+### `probe` — query a JieLi device
+
+```bash
+tyutool probe                                  # Native USB
+tyutool info -d jieli-wl83 -p COM9 -b 921600   # UART download mode
+```
+
+`info` is an alias for `probe`. The command supports JieLi WL82 and WL83 only. The default `-d/--device` is `jieli`. You can also specify `jieli-wl82` or `jieli-wl83`.
+
+- On Windows and Linux, omit `-p/--port` or use `-p auto` to search for a USB mass storage device for up to 60 seconds. In application (UDISK) or UBOOT mode the output includes the product label, USB node and status.
+- For UART, put the device in download mode and specify a serial port. The default `-b/--baud` is `921600`. Use UART on macOS.
+
+The reported name can be a generic product label. A Flash UUID identifies the flash chip and is available only in some modes. UART prints `N/A` if the UUID is unavailable. For the TuyaOpen authorization UUID, use [`authorize`](#authorize-alias-auth--tuyaopen-device-authorization).
 
 ---
 
@@ -867,6 +885,8 @@ tyutool usb-port-survey | jq '.[] | select(.wouldListInTyutool == false)'
 | `ln882h` | LN882H | 115200 | 115200 | 2 MiB (`0x200000`) |
 | `gd32vw553` | GD32VW553 | 2000000 | 115200 | 4 MiB (`0x400000`) |
 | `gd32h77x` | GD32H77EIW USB DFU | USB (baud ignored) | 115200 | QIO CNVM+ECNVM layout |
+| `jieli-wl82` | JieLi WL82 | 921600 (UART) | 115200 | 8 MiB (`0x800000`) |
+| `jieli-wl83` | JieLi WL83 | 921600 (UART) | 115200 | 8 MiB (`0x800000`) |
 | `rtl8711daf` | RTL8711DAF | 1500000 | **1500000** | 4 MiB (`0x400000`) |
 | `esp32` | ESP32 | 460800 | 115200 | 4 MiB (`0x400000`) |
 | `esp32c3` | ESP32-C3 | 460800 | 115200 | 4 MiB (`0x400000`) |

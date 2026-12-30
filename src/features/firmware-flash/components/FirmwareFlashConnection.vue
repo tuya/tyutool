@@ -5,7 +5,9 @@ import { useProjectsStore } from "@/stores/projects";
 import { computed, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useFirmwareFlashContext } from "../context";
+import { chipDescriptor } from "../chip-manifests";
 import { usbChipCandidates } from "../chip-picker";
+import FirmwareFlashDeviceInfo from "./FirmwareFlashDeviceInfo.vue";
 import TyChipPicker from "@/components/TyChipPicker.vue";
 import TySelect, { type TySelectOption } from "@/components/TySelect.vue";
 import TyConnectionBar from "@/components/TyConnectionBar.vue";
@@ -117,6 +119,19 @@ const usbCandidates = computed(() =>
   usbChipCandidates(devices.rows, serialPortValue.value),
 );
 
+const canQueryJieli = computed(
+  () =>
+    !isAuthTab.value && chipDescriptor(ctx.selectedChipId)?.family === "jieli",
+);
+const queryUnavailable = computed(
+  () =>
+    ctx.busy ||
+    projects.switching ||
+    mismatch.value ||
+    (serialPortValue.value !== "auto" &&
+      !ctx.SERIAL_PORT_OPTIONS.some((p) => p.value === serialPortValue.value)),
+);
+
 const chipValue = computed({
   get: () => ctx.selectedChipId,
   set: (val: string) => {
@@ -128,7 +143,22 @@ const chipValue = computed({
 <template>
   <TyConnectionBar :aria-label="t('flash.connectionAria')">
     <template #icon>
+      <FirmwareFlashDeviceInfo
+        v-if="canQueryJieli"
+        :key="
+          [
+            projects.current?.id,
+            ctx.selectedChipId,
+            serialPortValue,
+            ctx.selectedBaudRate,
+          ].join('|')
+        "
+        :port="serialPortValue"
+        :baud="ctx.selectedBaudRate"
+        :disabled="queryUnavailable"
+      />
       <div
+        v-else
         class="conn-icon-wrap flex size-10 shrink-0 items-center justify-center rounded-xl"
         aria-hidden="true"
       >

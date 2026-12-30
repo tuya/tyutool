@@ -1,6 +1,7 @@
 import type { ChipDescriptor } from "@/bindings/ChipDescriptor";
 import type { ChipFamily } from "@/bindings/ChipFamily";
 import type { ChipProbeResult } from "@/bindings/ChipProbeResult";
+import type { JieliDeviceInfo } from "@/bindings/JieliDeviceInfo";
 import { CHIP_CATALOG } from "@/bindings/chipCatalog";
 import { isTauriRuntime } from "@/runtime";
 import { usePortManagerStore } from "@/stores/port-manager";
@@ -297,52 +298,81 @@ export function usbChipCandidates(
 
 let nextProbeId = 0;
 
+// Share a non-preempting claim with flash operations, including the "auto"
+// USB target. Closing the UI cannot cancel an in-flight driver call.
+async function withProbePort<T>(
+  port: string,
+  desktop: (invoke: typeof import("@tauri-apps/api/core").invoke) => Promise<T>,
+  web: () => Promise<T>,
+): Promise<
+  | { status: "ok"; result: T }
+  | { status: "portBusy"; holder: string | null }
+  | { status: "unplugged" }
+> {
+  const manager = usePortManagerStore();
+  const id = `chip-probe-${++nextProbeId}`;
+  let unplugged = false;
+  const holder = manager.currentOwner(port);
+  if (
+    holder ||
+    (await manager.acquire({
+      id,
+      port,
+      onReleaseRequest: async () => false,
+      onReleased: () => {
+        unplugged = true;
+      },
+    })) !== "ok"
+  ) {
+    return { status: "portBusy", holder };
+  }
+  try {
+    const api = isTauriRuntime() ? await import("@tauri-apps/api/core") : null;
+    if (unplugged) return { status: "unplugged" };
+    const result = api ? await desktop(api.invoke) : await web();
+    return unplugged ? { status: "unplugged" } : { status: "ok", result };
+  } finally {
+    manager.release(port, id);
+  }
+}
+
 /** Explicit, opt-in hardware chip probe triggered only by the user's Detect button. */
 export async function probeChipTarget(
   port: string | null | undefined,
 ): Promise<ChipProbeResult> {
   const name = port?.trim();
   const target = name && name !== "auto" ? name : null;
-  const manager = usePortManagerStore();
-  const id = `chip-probe-${++nextProbeId}`;
-  let unplugged = false;
-  if (target) {
-    const holder = manager.currentOwner(target);
-    if (
-      holder ||
-      (await manager.acquire({
-        id,
-        port: target,
-        onReleaseRequest: async () => false,
-        onReleased: () => {
-          unplugged = true;
-        },
-      })) !== "ok"
-    ) {
-      return {
-        status: "portBusy",
-        chipId: null,
-        candidates: [],
-        method: null,
-        detail: holder,
-      };
-    }
+  const response = await withProbePort(
+    target ?? "auto",
+    (invoke) => invoke<ChipProbeResult>("probe_chip_cmd", { port: target }),
+    () => wsTransport.probeChip(target),
+  );
+  if (response.status === "portBusy") {
+    return {
+      status: "portBusy",
+      chipId: null,
+      candidates: [],
+      method: null,
+      detail: response.holder,
+    };
   }
-  const stale: ChipProbeResult = { status: "notFound", candidates: [] };
-  try {
-    let result: ChipProbeResult;
-    if (isTauriRuntime()) {
-      const { invoke } = await import("@tauri-apps/api/core");
-      if (unplugged) return stale;
-      result = await invoke<ChipProbeResult>("probe_chip_cmd", {
-        port: target,
-      });
-    } else {
-      if (unplugged) return stale;
-      result = await wsTransport.probeChip(target);
-    }
-    return unplugged ? stale : result;
-  } finally {
-    if (target) manager.release(target, id);
-  }
+  return response.status === "ok"
+    ? response.result
+    : { status: "notFound", candidates: [] };
+}
+
+export async function queryJieliDeviceInfo(
+  port: string,
+  baud: number,
+): Promise<JieliDeviceInfo> {
+  const target = port.trim();
+  if (!target) throw new Error("portUnavailable");
+  const response = await withProbePort(
+    target,
+    (invoke) =>
+      invoke<JieliDeviceInfo>("jieli_device_info_cmd", { port: target, baud }),
+    () => wsTransport.jieliDeviceInfo(target, baud),
+  );
+  if (response.status !== "ok") throw new Error("portUnavailable");
+  return response.result;
 }

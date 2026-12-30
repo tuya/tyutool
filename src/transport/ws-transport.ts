@@ -6,6 +6,7 @@
  */
 
 import type { ChipProbeResult } from "@/bindings/ChipProbeResult";
+import type { JieliDeviceInfo } from "@/bindings/JieliDeviceInfo";
 import type {
   FlashJobPayload,
   QioPartition,
@@ -60,6 +61,7 @@ export class WsTransport {
   private async requestData<T>(
     request:
       | { type: "probe_chip"; port: string | null }
+      | { type: "jieli_device_info"; port: string; baud: number }
       | { type: "list_swd_probes"; python: string }
       | { type: "preview_qio"; content: string; swd: boolean },
     responseType: string,
@@ -81,7 +83,7 @@ export class WsTransport {
       // The probe owns the serial port until the bounded worker finishes.
       // A UI timer cannot interrupt a blocking driver call.
       const timer =
-        request.type === "probe_chip"
+        request.type === "probe_chip" || request.type === "jieli_device_info"
           ? undefined
           : setTimeout(() => {
               finish();
@@ -285,6 +287,14 @@ export class WsTransport {
     );
   }
 
+  async jieliDeviceInfo(port: string, baud: number): Promise<JieliDeviceInfo> {
+    return this.requestData(
+      { type: "jieli_device_info", port, baud },
+      "jieli_device_info_result",
+      "result",
+    );
+  }
+
   async deviceReset(port: string, chipId: string): Promise<void> {
     const ws = await this.connect();
     return new Promise((resolve, reject) => {
@@ -302,6 +312,7 @@ export class WsTransport {
       const handler = (ev: MessageEvent) => {
         let msg: {
           type: string;
+          request_id?: string;
           ok?: boolean;
           error?: string;
           message?: string;
@@ -311,6 +322,7 @@ export class WsTransport {
         } catch {
           return;
         }
+        if (msg.request_id != null) return;
         if (msg.type === "error") {
           finish(() => reject(new Error(msg.message ?? "server error")));
           return;
@@ -349,6 +361,7 @@ export class WsTransport {
       const handler = (ev: MessageEvent) => {
         let msg: {
           type: string;
+          request_id?: string;
           ok?: boolean;
           error?: string;
           message?: string;
@@ -358,6 +371,7 @@ export class WsTransport {
         } catch {
           return;
         }
+        if (msg.request_id != null) return;
         if (msg.type === "error") {
           finish(() => reject(new Error(msg.message ?? "server error")));
           return;
