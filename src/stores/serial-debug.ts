@@ -191,10 +191,18 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
   const autoRelease = ref(false);
   const autoReconnect = ref(false),
     retryPort = ref("");
+  const retryAdapter = ref<string>();
+  const retryAdapterMismatch = computed(
+    () =>
+      !!retryPort.value &&
+      retryAdapter.value !== undefined &&
+      devices.adapterIdentity(retryPort.value) !== retryAdapter.value,
+  );
   watch(
     [port, autoReconnect],
     () => {
       retryPort.value = "";
+      retryAdapter.value = undefined;
     },
     { flush: "sync" },
   );
@@ -1252,7 +1260,7 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
   }
 
   async function openPort(): Promise<void> {
-    if (open.value || opening.value) return;
+    if (open.value || opening.value || retryAdapterMismatch.value) return;
     if (devices.mismatch("debug", port.value)) {
       void appendSysLine(t("devices.mismatch"));
       return;
@@ -1266,6 +1274,8 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     const pm = usePortManagerStore();
     const cfg = buildConfig();
     const target = cfg.port;
+    const reconnecting = retryPort.value === target;
+    const adapter = devices.adapterIdentity(target);
     const outcome = await pm.acquire({
       id: "serial-debug",
       port: target,
@@ -1298,8 +1308,10 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
             reason === "unplugged" &&
             autoReconnect.value &&
             port.value === target
-          )
+          ) {
+            retryAdapter.value = adapter;
             retryPort.value = target;
+          }
           open.value = false;
           opening.value = false;
         });
@@ -1352,14 +1364,22 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
         handleChunksDropped(droppedBytes, archivedBefore ?? UNARCHIVED);
       }) ?? null;
     try {
-      if (devices.bindings.debug) {
+      if (devices.bindings.debug || reconnecting) {
         serialPortDiscovery.invalidate();
         await serialPortDiscovery.listPorts();
+        if (
+          reconnecting &&
+          (retryPort.value !== target || retryAdapterMismatch.value)
+        )
+          throw new Error(
+            t("serialDebug.conn.adapterChanged", { port: target }),
+          );
         if (port.value !== target || devices.mismatch("debug", target))
           throw new Error(t("devices.mismatch"));
       }
       await transport.open(cfg);
       retryPort.value = "";
+      retryAdapter.value = undefined;
       open.value = true;
       await appendSysLine(
         t("serialDebug.log.connected", {
@@ -1820,6 +1840,7 @@ export const useSerialDebugStore = defineStore("serial-debug", () => {
     autoRelease,
     autoReconnect,
     retryPort,
+    retryAdapterMismatch,
     pendingResume,
     rebootControlPort,
     rebootChipId,

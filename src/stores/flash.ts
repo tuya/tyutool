@@ -694,18 +694,9 @@ export const useFlashStore = defineStore("flash", () => {
   // Like flashPlan, the snapshot is valid only while its inputs stay unchanged.
   // A rescan replaces the device map, so track the selected adapter key separately.
   const devices = useSerialDevicesStore();
-  const selectedAdapter = computed(() => {
-    const port = selectedSerialPort.value;
-    const key = devices.keys.get(port);
-    if (key) return key;
-    // USB metadata can disprove a match even when there is no stable serial
-    // number. Never use this fallback to select or remember a device.
-    const row = devices.rows.find((device) => device.path === port);
-    return (
-      row &&
-      JSON.stringify([row.usbVid, row.usbPid, row.usbSerial, row.usbInterface])
-    );
-  });
+  const selectedAdapter = computed(() =>
+    devices.adapterIdentity(selectedSerialPort.value),
+  );
   const eraseTarget = computed(() => ({
     job: buildFlashJob("erase"),
     revision: portRevision.value,

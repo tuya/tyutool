@@ -852,6 +852,7 @@
       "rebootTargetConfirm": "Confirm",
       "portUnavailable": "Unavailable",
       "rememberedUnavailable": "Remembered port {port} is unavailable. Connect the device or select an available port.",
+      "adapterChanged": "Waiting for the original adapter on {port}. To use a different device, turn off auto-reconnect and open the port manually.",
       "noDevicesHint": "No serial devices found. Connect a device and refresh the ports.",
       "portsFailed": "Could not list ports: {msg}"
     },

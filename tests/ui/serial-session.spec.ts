@@ -2,8 +2,13 @@ import { test, expect, type Page } from "playwright/test";
 import { openUi } from "./helpers/serial-log";
 import { readFile } from "node:fs/promises";
 
-async function connect(page: Page, selectedPort?: string) {
+async function connect(
+  page: Page,
+  selectedPort?: string,
+  listPorts: () => unknown[] = () => ["COM7", "COM8"],
+) {
   const writes: { port: string; bytes: number[] }[] = [];
+  const opened: string[] = [];
   let fail = false;
   const peers = new Map<string, (frame: object) => void>();
   await page.setViewportSize({ width: 1024, height: 680 });
@@ -14,10 +19,11 @@ async function connect(page: Page, selectedPort?: string) {
       const m = JSON.parse(String(message));
       switch (m.type) {
         case "list_ports":
-          send({ type: "ports", ports: ["COM7", "COM8"] });
+          send({ type: "ports", ports: listPorts() });
           break;
         case "serial_debug_open":
           port = m.cfg.port;
+          opened.push(port);
           peers.set(port, send);
           send({ type: "serial_debug_opened" });
           break;
@@ -73,6 +79,7 @@ async function connect(page: Page, selectedPort?: string) {
   await expect(page.locator(".conn-status-text")).toHaveText("Connected");
   return {
     writes,
+    opened,
     peers,
     fail: () => {
       fail = true;
@@ -144,6 +151,36 @@ test("automatic reconnect retains the chosen port", async ({ page }) => {
     timeout: 6000,
   });
   expect(client.peers.has("COM7")).toBe(true);
+});
+
+test("auto-reconnect waits for the original adapter when a port is reused", async ({
+  page,
+}) => {
+  let serial = "adapter-A";
+  const client = await connect(page, undefined, () => [
+    { path: "COM7", usbVid: 123, usbPid: 456, usbSerial: serial },
+  ]);
+  await page.getByLabel("Auto-reconnect").check();
+  serial = "adapter-B";
+  client.peers.get("COM7")!({
+    type: "serial_debug_disconnected",
+    reason: "unplugged",
+  });
+  await expect(page.locator(".conn-status-text")).not.toHaveText("Connected");
+  const feedback = page.locator("#sd-port-feedback");
+  await expect(feedback).toContainText("original adapter on COM7", {
+    timeout: 6000,
+  });
+  await expect(
+    page.getByRole("button", { name: "Open", exact: true }),
+  ).toBeDisabled();
+  expect(client.opened).toEqual(["COM7"]);
+  serial = "adapter-A";
+  await expect(page.locator(".conn-status-text")).toHaveText("Connected", {
+    timeout: 6000,
+  });
+  expect(client.opened).toEqual(["COM7", "COM7"]);
+  await expect(feedback).toHaveCount(0);
 });
 
 test("firmware log resizing, expansion and restoration", async ({ page }) => {
