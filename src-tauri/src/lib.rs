@@ -691,7 +691,6 @@ pub fn run() {
         })
         .manage(logs::DialogPathRegistry::new())
         .manage(logs::SerialExport::default())
-        .manage(serial_debug::AuxState::default())
         .setup(|app| {
             let version = app.package_info().version.to_string();
             let install_type = detect_install_type();
@@ -751,10 +750,6 @@ pub fn run() {
             serial_debug::serial_debug_open,
             serial_debug::serial_debug_close,
             serial_debug::serial_debug_send,
-            serial_debug::serial_aux_open,
-            serial_debug::serial_aux_close,
-            serial_debug::serial_aux_send,
-            serial_debug::serial_aux_read,
             serial_debug::serial_debug_state,
             serial_debug::serial_debug_session_clear,
             serial_debug::serial_debug_append_sys_line,

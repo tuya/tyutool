@@ -392,28 +392,12 @@ test.describe("serial project isolation", () => {
     });
   }
 
-  test("a hidden second port loses its unsent draft on switch", async ({
-    page,
-  }) => {
-    const toggle = page.getByRole("button", { name: "Second port" });
-    const draft = page.locator(".aux input:not([type])");
-    await toggle.click();
-    await draft.fill("A-AUX");
-    await toggle.click();
-    await switchToB(page);
-    await toggle.click();
-    await expect(draft).toHaveValue("");
-  });
-
-  test("cancel and rename preserve the current project's pending drafts", async ({
+  test("cancel and rename preserve the current project's pending draft", async ({
     page,
   }) => {
     const input = page.locator(".send-bar input[type=text]");
     await input.fill("pending A");
     await input.press("ArrowUp");
-    await page.getByRole("button", { name: "Second port" }).click();
-    const aux = page.locator(".aux input:not([type])");
-    await aux.fill("pending aux");
     const trigger = page.locator(".project-switch");
     const dialog = page.locator("dialog.projects");
     await trigger.click();
@@ -426,7 +410,6 @@ test.describe("serial project isolation", () => {
     await expect(trigger).toHaveText("Renamed A");
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(dialog).toBeHidden();
-    await expect(aux).toHaveValue("pending aux");
     await input.press("Escape");
     await expect(input).toHaveValue("pending A");
   });
@@ -461,15 +444,12 @@ test.describe("serial project isolation", () => {
     await expect(editor.getByRole("checkbox")).toBeChecked();
   });
 
-  test("deleting the active project discards both drafts in Free mode", async ({
+  test("deleting the active project discards its draft in Free mode", async ({
     page,
   }) => {
     const input = page.locator(".send-bar input[type=text]");
     await input.fill("A-only");
     await input.press("ArrowUp");
-    await page.getByRole("button", { name: "Second port" }).click();
-    const aux = page.locator(".aux input:not([type])");
-    await aux.fill("A-aux");
     await page.locator(".project-switch").click();
     const dialog = page.locator("dialog.projects");
     const remove = dialog.getByRole("button", {
@@ -483,7 +463,6 @@ test.describe("serial project isolation", () => {
     await expect(dialog).toBeHidden();
     await input.press("Escape");
     await expect(input).toHaveValue("");
-    await expect(aux).toHaveValue("");
     await expect(page.locator(".restore-draft")).toHaveCount(0);
   });
 });

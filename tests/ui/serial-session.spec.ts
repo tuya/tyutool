@@ -2,7 +2,7 @@ import { test, expect, type Page } from "playwright/test";
 import { openUi } from "./helpers/serial-log";
 import { readFile } from "node:fs/promises";
 
-async function connect(page: Page) {
+async function connect(page: Page, selectedPort?: string) {
   const writes: { port: string; bytes: number[] }[] = [];
   let fail = false;
   const peers = new Map<string, (frame: object) => void>();
@@ -65,6 +65,10 @@ async function connect(page: Page) {
     });
   });
   await page.goto("/serial-debug");
+  if (selectedPort) {
+    await page.locator("#sd-port").click();
+    await page.getByRole("option", { name: selectedPort }).click();
+  }
   await page.getByRole("button", { name: "Open", exact: true }).click();
   await expect(page.locator(".conn-status-text")).toHaveText("Connected");
   return {
@@ -104,20 +108,10 @@ test("paused view keeps receiving and both exports include the pending tail", as
     else expect([...data]).toEqual([79, 75, 13, 10, 62]);
   }
 });
-test("second port is isolated, repeat stops on editing and failed sends retain the draft", async ({
+test("repeat stops on editing and failed sends retain the draft", async ({
   page,
 }) => {
   const client = await connect(page);
-  await page.getByRole("button", { name: "Second port" }).click();
-  const aux = page.locator(".aux");
-  await aux.getByRole("button", { name: "Open" }).click();
-  await expect(aux.getByRole("button", { name: "Close" })).toBeVisible();
-  client.rx("COM8", "Aux only");
-  await expect(aux).toContainText("Aux only");
-  await expect(page.locator(".pane")).not.toContainText("Aux only");
-  await aux.locator("input:not([type])").fill("AT");
-  await aux.getByRole("button", { name: "Send" }).click();
-  await expect.poll(() => client.writes[0]?.port).toBe("COM8");
   const input = page.locator(".send-bar input[type=text]");
   await input.fill("PING");
   await page.getByRole("button", { name: "Send options", exact: true }).click();
@@ -201,25 +195,19 @@ test("quick commands preserve drafts and send exact bytes only to the selected p
   await expect(input).toHaveValue("unsent");
   await panel.locator(".grip").last().dragTo(triggers.first());
   await expect(triggers.first()).toHaveText("Frame");
-  await page.getByRole("button", { name: "Second port" }).click();
-  const aux = page.locator(".aux");
-  await aux.getByRole("button", { name: "Open" }).click();
-  await expect(aux.getByRole("button", { name: "Close" })).toBeVisible();
-  await aux.locator("input:not([type])").fill("pending");
-  await panel.getByLabel("Send to").selectOption({ index: 1 });
   await triggers.first().click();
-  await expect(dialog).toContainText("COM8");
+  await expect(dialog).toContainText("COM7");
   expect(writes).toHaveLength(1);
   await dialog.getByRole("button", { name: "Send" }).click();
   await expect
     .poll(() => writes[1])
-    .toEqual({ port: "COM8", bytes: [85, 170] });
-  await expect(aux.locator("input:not([type])")).toHaveValue("pending");
+    .toEqual({ port: "COM7", bytes: [85, 170] });
+  await expect(input).toHaveValue("unsent");
   await expect(triggers.first()).toHaveText("Frame");
   await expect(input).toBeInViewport();
   await page.screenshot({ path: testInfo.outputPath("quick.png") });
   await triggers.first().click();
-  peers.get("COM8")!({ type: "serial_debug_disconnected", message: "lost" });
+  peers.get("COM7")!({ type: "serial_debug_disconnected", message: "lost" });
   await expect(dialog).not.toBeVisible();
   await page.getByRole("button", { name: "Collapse quick commands" }).click();
   await page.getByRole("button", { name: "Quick commands" }).click();
@@ -293,10 +281,10 @@ test("delayed sends keep the draft, stop on edit and respect a repeat count", as
   );
 });
 
-test("timed favorite requires approval and never falls back to the primary port", async ({
+test("timed favorite uses the chosen port, requires approval and stops on disconnect", async ({
   page,
 }, info) => {
-  const { writes, peers } = await connect(page);
+  const { writes, peers } = await connect(page, "COM8");
   await page.evaluate(async () => {
     const { useSerialDebugStore } = await import(
       "/src/stores/" + "serial-debug.ts"
@@ -314,12 +302,10 @@ test("timed favorite requires approval and never falls back to the primary port"
       },
     ];
   });
-  await page.getByRole("button", { name: "Second port" }).click();
-  await page.locator(".aux").getByRole("button", { name: "Open" }).click();
   await page.getByRole("button", { name: "Quick commands" }).click();
-  await page.locator(".quick").getByLabel("Send to").selectOption({ index: 1 });
   const dialog = page.locator(".timer-dialog");
   await page.getByRole("button", { name: "Schedule send" }).click();
+  await expect(dialog).toContainText("COM8");
   await dialog.locator("select").selectOption({ index: 1 });
   const start = dialog.getByText("Repeat send");
   await expect(start).toBeDisabled();
@@ -388,6 +374,12 @@ for (const locale of ["zh-CN", "en"]) {
     await page.locator(".send-bar input[type=text]").fill("free");
     await page.locator(".send-bar .options").click();
     await expect(page.locator(".quick .trigger")).toHaveCount(8);
+    await expect(
+      page.getByRole("button", { name: /Second port|第二串口/ }),
+    ).toHaveCount(0);
+    await expect(
+      page.locator(".quick").getByRole("combobox", { name: /Send to|发送至/ }),
+    ).toHaveCount(0);
     await expect(page.locator(".send-bar")).not.toContainText(
       locale === "en" ? "Command 1" : "调试命令 1",
     );
@@ -442,26 +434,17 @@ test("a running schedule blocks profile changes and does not resume after reconn
   expect(writes).toHaveLength(count);
 });
 
-test("a hidden second port alone blocks project changes until it closes", async ({
+test("closing the debug port releases the project switch lock", async ({
   page,
 }) => {
   const { peers } = await connect(page);
-  const second = page.getByRole("button", { name: /Second port/ });
-  await second.click();
-  const aux = page.locator(".aux");
-  await aux.getByRole("button", { name: "Open" }).click();
-  await expect(aux.getByRole("button", { name: "Close" })).toBeVisible();
-  await second.click();
-  await page.getByRole("button", { name: "Close", exact: true }).click();
-  await expect.poll(() => Array.from(peers.keys())).toEqual(["COM8"]);
   const trigger = page.locator(".project-switch");
   const dialog = page.locator("dialog.projects");
   await trigger.click();
   await expect(dialog.getByRole("alert")).toContainText("close open ports");
   await page.keyboard.press("Escape");
-  await second.click();
-  await aux.getByRole("button", { name: "Close" }).click();
-  await expect(aux.getByRole("button", { name: "Open" })).toBeEnabled();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect.poll(() => peers.size).toBe(0);
   await trigger.click();
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("alert")).toHaveCount(0);
