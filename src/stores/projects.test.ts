@@ -123,13 +123,13 @@ it("blocks busy devices and refuses to switch on persistence errors", async () =
   expect(await store.create("A", "")).toBe(false);
   f.flashPhase = "idle";
   await pm.acquire({
-    id: "aux",
+    id: "serial-debug",
     port: "COM3",
     onReleaseRequest: async () => false,
     onReleased: () => {},
   });
   expect(await store.create("A", "")).toBe(false);
-  pm.release("COM3", "aux");
+  pm.release("COM3", "serial-debug");
   vi.stubGlobal("localStorage", {
     setItem() {
       throw Error("quota");

@@ -4,7 +4,6 @@ import { useI18n } from "vue-i18n";
 import { useSerialDebugStore } from "@/stores/serial-debug";
 import type { SendSchedule, Timing } from "../useSendSchedule";
 import SerialDebugTimerControls from "./SerialDebugTimerControls.vue";
-import type SerialDebugAux from "./SerialDebugAux.vue";
 import type { SendHistoryEntry } from "../types";
 import {
   favorites,
@@ -12,12 +11,11 @@ import {
   saveCommand,
   commandBytes,
 } from "../quick-commands";
-import { recordSendHistory, sendHistoryKey } from "../send-history";
+import { sendHistoryKey } from "../send-history";
 import { MAX_FAVORITE_COMMANDS } from "../constants";
 
 const props = defineProps<{
   schedule: SendSchedule;
-  aux?: InstanceType<typeof SerialDebugAux>;
 }>();
 defineEmits<{ collapse: []; fill: [entry: SendHistoryEntry] }>();
 const s = useSerialDebugStore();
@@ -35,13 +33,7 @@ const visible = computed(() =>
 watch(groups, (items) => {
   if (!items.includes(group.value)) group.value = "";
 });
-const secondary = ref(false);
-const port = computed(() => (secondary.value ? props.aux?.port : s.port));
-const ready = computed(() =>
-  secondary.value
-    ? props.aux?.opened && !props.aux.busy && !props.aux.writing
-    : s.open && !s.opening && !s.sending,
-);
+const ready = computed(() => s.open && !s.opening && !s.sending);
 const notice = ref("");
 const dialog = ref<HTMLDialogElement>();
 const confirming = ref(false);
@@ -159,14 +151,14 @@ function scheduleCommand(timing: Timing) {
   if (
     !entry?.mode ||
     !ready.value ||
-    !port.value ||
+    !s.port ||
     (entry.confirmSend && !approved.value)
   )
     return;
   timerDialog.value?.close();
   start(
     "quick",
-    port.value,
+    s.port,
     timing,
     async () => {
       const current = selected.value;
@@ -191,35 +183,17 @@ function activate(e: SendHistoryEntry) {
 }
 async function transmit(e: SendHistoryEntry) {
   if (!ready.value || !e.mode || !list.value.includes(e)) return;
-  const target = port.value;
-  const aux = secondary.value;
+  const target = s.port;
   notice.value = "";
-  const ok = aux
-    ? await props.aux?.write(commandBytes(e), e.text)
-    : await s.send(true, e);
-  if (target !== port.value || aux !== secondary.value) return;
-  if (ok && aux && list.value.includes(e)) {
-    s.sendHistory = recordSendHistory(
-      s.sendHistory,
-      e.text,
-      e.mode,
-      !!e.appendCrlf,
-      Date.now(),
-      e.singleEnding,
-    );
-  }
+  const ok = await s.send(true, e);
+  if (target !== s.port) return;
   notice.value = ok
     ? t("serialDebug.quick.sent", { port: target })
     : t("serialDebug.quick.failed");
   return ok;
 }
 watch(
-  [
-    port,
-    secondary,
-    () => (secondary.value ? props.aux?.opened : s.open),
-    () => !secondary.value && s.opening,
-  ],
+  [() => s.port, () => s.open, () => s.opening],
   () => {
     notice.value = "";
     if (active.value?.source === "quick") stop();
@@ -259,17 +233,6 @@ onDeactivated(() => {
         role="status"
         >{{ notice }}</span
       >
-      <label class="flex items-center gap-1 text-[var(--ty-text-muted)]"
-        >{{ t("serialDebug.quick.target") }}
-        <select v-model="secondary">
-          <option :value="false">
-            {{ t("serialDebug.quick.main") }} · {{ s.port || "—" }}
-          </option>
-          <option :value="true" :disabled="!aux?.opened">
-            {{ t("serialDebug.tools.aux") }} · {{ aux?.port || "—" }}
-          </option>
-        </select>
-      </label>
       <button :disabled="!!active || !ready || !list.length" @click="openTimer">
         <FontAwesomeIcon :icon="['fas', 'clock']" class="mr-1" />
         {{ t("serialDebug.tools.schedule") }}
@@ -331,7 +294,7 @@ onDeactivated(() => {
     >
       <div v-show="!active" class="grid gap-3">
         <h3 class="text-base font-semibold">
-          {{ t("serialDebug.tools.schedule") }} · {{ port }}
+          {{ t("serialDebug.tools.schedule") }} · {{ s.port }}
         </h3>
         <select
           v-model="selectedKey"
@@ -392,7 +355,7 @@ onDeactivated(() => {
           }}
         </h3>
         <template v-if="confirming">
-          <strong>{{ port }} · {{ draft.name }}</strong>
+          <strong>{{ s.port }} · {{ draft.name }}</strong>
           <pre class="max-h-48 overflow-auto whitespace-pre-wrap break-all">{{
             preview(draft)
           }}</pre>
@@ -444,7 +407,6 @@ onDeactivated(() => {
           </div>
           <div v-if="original" class="flex flex-wrap gap-2">
             <button
-              v-if="!secondary"
               type="button"
               @click="
                 dialog?.close();

@@ -9,7 +9,6 @@ import SerialDebugRxSelectionHexPopup from "./components/SerialDebugRxSelectionH
 
 import { ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import SerialDebugAux from "./components/SerialDebugAux.vue";
 import SerialDebugQuickCommands from "./components/SerialDebugQuickCommands.vue";
 import { useSendSchedule } from "./useSendSchedule";
 const schedule = useSendSchedule();
@@ -18,10 +17,6 @@ const { t } = useI18n();
 const s = useSerialDebugStore();
 const projects = useProjectsStore();
 const quick = ref(false);
-const secondary = ref<InstanceType<typeof SerialDebugAux>>();
-const aux = ref(false);
-const auxPort = ref("");
-const auxMounted = ref(false);
 const rx = ref(0),
   tx = ref(0);
 watch(
@@ -65,13 +60,6 @@ watch(
     />
     <!-- Keep the log viewer alive, but discard local drafts and history snapshots
          when the active profile changes, including while this page is cached. -->
-    <SerialDebugAux
-      :key="`aux:${projects.library.active ?? ''}`"
-      ref="secondary"
-      v-if="auxMounted"
-      v-show="aux"
-      @status="auxPort = $event"
-    />
     <div
       :key="`send:${projects.library.active ?? ''}`"
       class="min-w-0 rounded-xl border border-[var(--ty-border)] bg-[var(--ty-surface)]"
@@ -80,7 +68,6 @@ watch(
         v-show="quick"
         :schedule="schedule"
         @fill="sendBar?.selectHistory($event)"
-        :aux="secondary"
         @collapse="quick = false"
       />
       <SerialDebugSendBar ref="sendBar" :schedule="schedule">
@@ -118,16 +105,6 @@ watch(
               )
             }}</label
           >
-          <button
-            class="px-1 py-1 hover:underline"
-            :aria-expanded="aux"
-            @click="
-              auxMounted = true;
-              aux = !aux;
-            "
-          >
-            {{ t("serialDebug.tools.aux") }} {{ auxPort }}
-          </button>
         </div>
       </SerialDebugSendBar>
     </div>
