@@ -2,6 +2,7 @@
 //! to a callback, send bytes, handle disconnects. Used by the Tauri
 //! `serial_debug_*` commands and the CLI `serve` WS handler.
 
+use base64::prelude::{Engine as _, BASE64_STANDARD};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
@@ -84,10 +85,8 @@ const ARCHIVE_READ_INDEX_BATCH_LINES: usize = 1024;
 const ARCHIVE_READ_SPAN_BUDGET_BYTES: u64 = 4 * 1024 * 1024;
 static SERIAL_DEBUG_SESSION_SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// Compile-time cap for one session archive. The GUI/web setting overrides this
-/// at runtime, but a device can flood the port before the setting is pushed
-/// down (~508 KiB/s at 921600 baud), so the default has to be bounded on its
-/// own. Mirrors `DEFAULT_ARCHIVE_LIMIT_MIB` in
+/// Bound each session even before the GUI/web archive setting arrives.
+/// Mirrors `DEFAULT_ARCHIVE_LIMIT_MIB` in
 /// `src/features/serial-debug/constants.ts`.
 const DEFAULT_SERIAL_DEBUG_ARCHIVE_MAX_BYTES: u64 = 256 * 1024 * 1024;
 /// Bytes reserved below `max_bytes` so the "archive full" `Sys` line always
@@ -118,6 +117,61 @@ pub struct SerialDebugLine {
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw_bytes: Option<Vec<u8>>,
+}
+
+// Only the NDJSON archive uses Base64. Tauri and WebSocket pages keep the
+// SerialDebugLine representation with rawBytes as a byte array.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchiveRecord<Text, Bytes> {
+    line_no: u64,
+    ts_ms: u64,
+    direction: LogDirection,
+    text: Text,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    raw_bytes: Option<Bytes>,
+}
+
+impl SerialDebugLine {
+    fn encode_archive(&self) -> serde_json::Result<Vec<u8>> {
+        serde_json::to_vec(&ArchiveRecord {
+            line_no: self.line_no,
+            ts_ms: self.ts_ms,
+            direction: self.direction,
+            text: &self.text,
+            raw_bytes: self
+                .raw_bytes
+                .as_ref()
+                .map(|bytes| BASE64_STANDARD.encode(bytes)),
+        })
+    }
+
+    fn decode_archive(buf: &[u8]) -> std::io::Result<Self> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum StoredBytes<'a> {
+            Base64(&'a str),
+            Legacy(Vec<u8>),
+        }
+
+        let record: ArchiveRecord<String, StoredBytes<'_>> = serde_json::from_slice(buf)?;
+        let raw_bytes = match record.raw_bytes {
+            Some(StoredBytes::Base64(value)) => Some(
+                BASE64_STANDARD
+                    .decode(value)
+                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?,
+            ),
+            Some(StoredBytes::Legacy(bytes)) => Some(bytes),
+            None => None,
+        };
+        Ok(Self {
+            line_no: record.line_no,
+            ts_ms: record.ts_ms,
+            direction: record.direction,
+            text: record.text,
+            raw_bytes,
+        })
+    }
 }
 
 /// Opening delimiter of the archive-cap sentinel. `\u{1}` (SOH) is a C0 control
@@ -806,7 +860,7 @@ impl SerialDebugArchive {
         file.seek(SeekFrom::Start(offset))?;
         let mut buf = vec![0u8; len as usize];
         file.read_exact(&mut buf)?;
-        Ok(Some(serde_json::from_slice::<SerialDebugLine>(&buf)?))
+        Ok(Some(SerialDebugLine::decode_archive(&buf)?))
     }
 
     pub fn read_lines(&self, line_nos: &[u64]) -> std::io::Result<Vec<SerialDebugLine>> {
@@ -901,7 +955,7 @@ impl SerialDebugArchive {
             return Ok(None);
         }
         line.line_no = self.next_line_no + 1;
-        let encoded = serde_json::to_vec(&line)?;
+        let encoded = line.encode_archive()?;
         if self.would_exceed_cap(encoded.len() as u64) {
             self.capped = true;
             let ts_ms = line.ts_ms;
@@ -938,7 +992,7 @@ impl SerialDebugArchive {
             text: serial_debug_archive_cap_sentinel(self.max_bytes.div_ceil(1024 * 1024)),
             raw_bytes: None,
         };
-        let encoded = serde_json::to_vec(&line)?;
+        let encoded = line.encode_archive()?;
         self.write_encoded_line(line, &encoded)
     }
 
@@ -1208,7 +1262,7 @@ fn read_line_run(
             log_file.read_exact(&mut span)?;
             for &(offset, len) in &entries[i..=last] {
                 let from = (offset - span_start) as usize;
-                out.push(serde_json::from_slice::<SerialDebugLine>(
+                out.push(SerialDebugLine::decode_archive(
                     &span[from..from + len as usize],
                 )?);
             }
@@ -3259,7 +3313,7 @@ mod tests {
     }
 
     #[test]
-    fn archive_lines_preserve_raw_bytes_and_read_legacy_text_only_lines() {
+    fn archive_stores_base64_but_pages_and_ipc_keep_exact_byte_arrays() {
         let dir = temp_serial_debug_dir("raw-bytes-roundtrip");
         let mut archive = SerialDebugArchive::create(&dir).unwrap();
         let completed = archive
@@ -3279,14 +3333,74 @@ mod tests {
         );
 
         let raw = std::fs::read_to_string(&archive.log_path).unwrap();
-        assert!(raw.contains("\"rawBytes\":[104,0,255,13,10]"), "{raw}");
-        let legacy: SerialDebugLine =
-            serde_json::from_str(r#"{"lineNo":1,"tsMs":0,"direction":"rx","text":"legacy"}"#)
-                .unwrap();
-        assert_eq!(legacy.text, "legacy");
-        assert_eq!(legacy.raw_bytes, None);
+        let stored: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(stored["rawBytes"], "aAD/DQo=");
+        let line = archive.read_line(1).unwrap().unwrap();
+        assert_eq!(line, completed[0]);
+        assert_eq!(
+            serde_json::to_value(line).unwrap()["rawBytes"],
+            serde_json::json!([104, 0, 255, 13, 10])
+        );
 
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn archive_reads_legacy_rows_alongside_compact_rows_by_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut archive = SerialDebugArchive::create(dir.path()).unwrap();
+        let mut expected = Vec::new();
+        for row in [
+            r#"{"lineNo":1,"tsMs":0,"direction":"rx","text":"legacy"}"#,
+            r#"{"lineNo":2,"tsMs":1,"direction":"tx","text":"old","rawBytes":[111,108,100,13,10]}"#,
+        ] {
+            let line: SerialDebugLine = serde_json::from_str(row).unwrap();
+            expected.push(archive.write_encoded_line(line, row.as_bytes()).unwrap());
+        }
+        expected.extend(
+            archive
+                .append_chunk(&DebugChunk {
+                    direction: Direction::Rx,
+                    ts_ms: 2,
+                    bytes: b"new\0\r\n".to_vec(),
+                })
+                .unwrap(),
+        );
+        assert_eq!(archive.read_page(0, 3).unwrap().items, expected);
+        let reader = archive.snapshot_reader();
+        expected.rotate_right(1);
+        assert_eq!(reader.read_lines(&[3, 1, 2]).unwrap(), expected);
+        for row in expected {
+            assert_eq!(archive.read_line(row.line_no).unwrap(), Some(row));
+        }
+    }
+
+    #[test]
+    fn archive_rejects_corrupt_base64_instead_of_using_display_text() {
+        let row = br#"{"lineNo":1,"tsMs":0,"direction":"rx","text":"ok","rawBytes":"???"}"#;
+        let err = SerialDebugLine::decode_archive(row).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn archive_cap_counts_compact_records_and_keeps_the_last_complete_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut archive = SerialDebugArchive::create(dir.path()).unwrap();
+        archive.set_max_bytes(4096);
+        let chunk = DebugChunk {
+            direction: Direction::Rx,
+            ts_ms: 1,
+            bytes: [vec![b'x'; 1023], vec![b'\n']].concat(),
+        };
+        let lines = archive.append_chunk(&chunk).unwrap();
+        assert_eq!(lines[0].raw_bytes.as_ref(), Some(&chunk.bytes));
+        assert!(archive.next_offset < 3 * 1024);
+        archive.append_chunk(&chunk).unwrap();
+        assert_eq!(archive.total_lines(), 2);
+        let notice = archive.read_line(2).unwrap().unwrap();
+        assert_eq!(notice.direction, LogDirection::Sys);
+        assert_eq!(notice.raw_bytes, None);
+        assert!(archive.next_offset <= 4096);
     }
 
     #[test]
@@ -3501,7 +3615,7 @@ mod tests {
             log_file.seek(SeekFrom::Start(offset)).unwrap();
             let mut buf = vec![0u8; len as usize];
             log_file.read_exact(&mut buf).unwrap();
-            items.push(serde_json::from_slice::<SerialDebugLine>(&buf).unwrap());
+            items.push(SerialDebugLine::decode_archive(&buf).unwrap());
         }
         items
     }
