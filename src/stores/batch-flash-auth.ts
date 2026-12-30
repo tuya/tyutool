@@ -54,11 +54,6 @@ import { showConfirmDialog } from "@/composables/confirmDialog";
 
 /** Owner id under which batch-auth claims serial ports in the port-manager. */
 const PORT_OWNER = "batch-auth";
-/** Ports currently claimed by batch-auth and not yet released back to the
- *  port-manager. Tracked so terminal-state releases only touch our own claims
- *  and cleanup() can release any stragglers. */
-const claimedPorts = new Set<string>();
-
 const ACTIVE_STATUSES: BatchSlotStatus[] = [
   "reading",
   "flashing",
@@ -81,6 +76,10 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
   });
 
   // ── Session state ─────────────────────────────────────────────────────────
+  const claimedPorts = new Set<string>();
+  const acquiring = ref(false);
+  const cancelledPorts = new Set<string>();
+  let firmwareGeneration = 0;
   const slots = ref<BatchSlotState[]>([]);
   const chipId = ref<string>("esp32");
   const baudRate = ref<number>(115200);
@@ -169,7 +168,12 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
   }));
 
   const firmwareReady = computed(
-    () => canFlash.value && flashFirmware.value && !!firmwarePath.value,
+    () =>
+      canFlash.value &&
+      flashFirmware.value &&
+      !!firmwarePath.value &&
+      (firmwareSource.value === "local" ||
+        defaultFirmwareStatus.value === "ready"),
   );
   const inputsValid = computed(
     () =>
@@ -177,7 +181,9 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
       (!authorizeEnabled.value || !!authConfig.value.excelPath),
   );
 
-  const isBusy = computed(() => currentStats.value.active > 0);
+  const isBusy = computed(
+    () => acquiring.value || currentStats.value.active > 0,
+  );
   const commandPrefix = computed(() => resolveCommandPrefix(authConfig.value));
   const commandPrefixValid = computed(() => commandPrefix.value !== null);
   /** Configuration checks apply to both batch starts and individual retries. */
@@ -222,25 +228,43 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
   });
   const canStart = computed(() => startDisabledReason.value === null);
   const canCancel = computed(() => isBusy.value);
-  const canRetry = computed(
-    () =>
-      !isBusy.value &&
-      archiveStatus.value !== "archiving" &&
-      configurationDisabledReason.value === null &&
-      slots.value.some(
-        (s) =>
-          (s.status === "failed" &&
-            !s.cancelledAfterWrite &&
-            !s.writeUncertain) ||
-          s.status === "no_code",
-      ),
+  const retryTargets = computed(() =>
+    slots.value.filter(
+      (slot) =>
+        (slot.status === "failed" || slot.status === "no_code") &&
+        !isQuarantinedSlot(slot),
+    ),
   );
+  const canRetry = computed(
+    () => canStart.value && retryTargets.value.length > 0,
+  );
+  const retryPortDisabledReason = computed(() => {
+    if (!isTauriRuntime()) return "settings.desktopOnly";
+    if (archiveStatus.value === "archiving")
+      return "batchFlashAuth.toolbar.archiveInProgress";
+    // A probe ends independently and cannot settle an overlapping retry.
+    if (
+      acquiring.value ||
+      slots.value.some((slot) => slot.status === "reading")
+    )
+      return "batchFlashAuth.toolbar.batchInProgress";
+    return configurationDisabledReason.value;
+  });
+  const readDisabledReason = computed(() => {
+    if (!isTauriRuntime()) return "settings.desktopOnly";
+    if (archiveStatus.value === "archiving")
+      return "batchFlashAuth.toolbar.archiveInProgress";
+    if (
+      acquiring.value ||
+      (batchStartTime.value !== null && batchEndTime.value === null)
+    )
+      return "batchFlashAuth.toolbar.readAllBusy";
+    if (!commandPrefixValid.value)
+      return "batchFlashAuth.config.invalidCommandPrefix";
+    return null;
+  });
   const canReadAll = computed(
-    () =>
-      !isBusy.value &&
-      archiveStatus.value !== "archiving" &&
-      slots.value.length > 0 &&
-      commandPrefixValid.value,
+    () => !readDisabledReason.value && !isBusy.value && slots.value.length > 0,
   );
   /** Archiving needs a finished batch (results to record) and — when
    *  authorization ran — the Excel path (the sheet copy is the core of the
@@ -505,15 +529,20 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
     void saveFirmwareConfig();
   }
 
+  function invalidateFirmware() {
+    firmwareGeneration++;
+    firmwarePath.value = "";
+    firmwareDownloadProgress.value = null;
+    defaultFirmwareStatus.value = "idle";
+    defaultFirmwareError.value = "";
+    defaultFirmwareEntries.value = [];
+  }
+
   function setFirmwareSource(source: BatchFirmwareSource) {
     if (firmwareSource.value === source) return;
     firmwareSource.value = source;
-    // Switching source invalidates the previously chosen firmware path.
-    firmwarePath.value = "";
-    if (source === "local") {
-      defaultFirmwareStatus.value = "idle";
-      defaultFirmwareError.value = "";
-    }
+    invalidateFirmware();
+    if (source === "local") localFirmwarePath.value = "";
     void saveFirmwareConfig();
   }
 
@@ -522,38 +551,51 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
     const entry = defaultFirmwareEntries.value.find(
       (e) => e.version === version,
     );
-    if (!entry) return;
+    if (
+      !entry ||
+      entry.chip !== chipId.value ||
+      firmwareSource.value !== "default"
+    )
+      return;
+    const generation = ++firmwareGeneration;
+    firmwarePath.value = "";
     selectedDefaultVersion.value = version;
     void saveFirmwareConfig();
-    const chipAtStart = chipId.value;
+    const current = () =>
+      generation === firmwareGeneration &&
+      chipId.value === entry.chip &&
+      firmwareSource.value === "default" &&
+      selectedDefaultVersion.value === version;
     defaultFirmwareStatus.value = "downloading";
     defaultFirmwareError.value = "";
     firmwareDownloadProgress.value = 0;
     try {
-      const path = await downloadAuthFirmware(entry);
-      // Chip switched mid-download: the binary belongs to the old chip.
-      if (chipId.value !== chipAtStart) return;
+      const path = await downloadAuthFirmware(entry, generation);
+      if (!current()) return;
       firmwarePath.value = path;
       rLog.info(
         `[batch-auth] firmware ready: source=default version=${version} path=${firmwarePath.value}`,
       );
       defaultFirmwareStatus.value = "ready";
     } catch (e) {
-      if (chipId.value !== chipAtStart) return;
+      if (!current()) return;
       firmwarePath.value = "";
       defaultFirmwareStatus.value = "error";
       defaultFirmwareError.value = e instanceof Error ? e.message : String(e);
     } finally {
-      firmwareDownloadProgress.value = null;
+      if (current()) firmwareDownloadProgress.value = null;
     }
   }
 
   async function loadDefaultFirmwareList() {
-    if (!isTauriRuntime()) return;
+    if (!isTauriRuntime() || firmwareSource.value !== "default") return;
+    invalidateFirmware();
+    const generation = firmwareGeneration;
     defaultFirmwareStatus.value = "loading";
     defaultFirmwareError.value = "";
     try {
       const { manifest } = await fetchAuthFirmwareManifest();
+      if (generation !== firmwareGeneration) return;
       defaultFirmwareEntries.value = filterByChip(
         manifest.firmwares,
         chipId.value,
@@ -569,6 +611,7 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
         await downloadDefaultFirmware(selectedDefaultVersion.value);
       }
     } catch (e) {
+      if (generation !== firmwareGeneration) return;
       defaultFirmwareStatus.value = "error";
       defaultFirmwareError.value = e instanceof Error ? e.message : String(e);
       defaultFirmwareEntries.value = [];
@@ -590,25 +633,54 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
     checkBatchCompletion();
   }
 
+  function buildStartConfig(resolvedPrefix: string): BatchAuthStartConfig {
+    const fw =
+      canFlash.value && flashFirmware.value
+        ? firmwarePath.value || undefined
+        : undefined;
+    let flashStartHex: string | undefined;
+    let flashEndHex: string | undefined;
+    if (fw) {
+      const m = chipManifest(chipId.value);
+      const preset = m.erasePresets.fullChipNoRf ?? m.erasePresets.fullChip;
+      flashStartHex = preset?.start ?? "0x00000000";
+      flashEndHex = preset?.end ?? m.flashSize;
+    }
+    return {
+      chipId: chipId.value,
+      baudRate: baudRate.value,
+      authBaudRate: authBaudRate.value,
+      firmwarePath: fw,
+      flashStartHex,
+      flashEndHex,
+      excelPath: authConfig.value.excelPath,
+      conflictPolicy: authConfig.value.conflictPolicy,
+      authStorage: authConfig.value.authStorage,
+      commandPrefix: resolvedPrefix,
+      authorizeEnabled: authorizeEnabled.value,
+    };
+  }
+
+  async function submitBatch(config: BatchAuthStartConfig, ports: string[]) {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("batch_auth_start", { config, ports });
+    } catch (e) {
+      failPortsOnStartError(ports, e);
+    }
+  }
+
   async function startAuth() {
-    if (!canStart.value) return;
+    await startTargets(slots.value.filter((slot) => !isQuarantinedSlot(slot)));
+  }
+
+  async function startTargets(targets: BatchSlotState[]) {
+    if (!canStart.value || !targets.length) return;
     const resolvedPrefix = authorizeEnabled.value ? commandPrefix.value : "";
     if (resolvedPrefix === null) return;
-    if (!isTauriRuntime()) return;
-    batchStartTime.value = Date.now();
-    completedArchive.value = null;
-    runConfig = null;
-    batchEndTime.value = null;
+    const config = buildStartConfig(resolvedPrefix);
     completionBanner.value = null;
-    archiveStatus.value = "idle";
-    archiveError.value = "";
-    lastArchivePath.value = "";
-
-    // Keep quarantined devices out of every automatic batch. Operators must
-    // remove/reassign the slot explicitly before this port can run again.
-    for (const slot of slots.value.filter(
-      (s) => !ACTIVE_STATUSES.includes(s.status) && !isQuarantinedSlot(s),
-    )) {
+    for (const slot of targets) {
       updateSlot(slot.port, {
         status: "idle",
         progress: 0,
@@ -619,15 +691,21 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
         writeUncertain: undefined,
       });
     }
-
-    const idlePorts = slots.value
-      .filter((s) => s.status === "idle" && !isQuarantinedSlot(s))
-      .map((s) => s.port);
+    if (!isTauriRuntime()) return;
+    cancelledPorts.clear();
+    batchStartTime.value = Date.now();
+    completedArchive.value = null;
+    captureRunConfig(config);
+    batchEndTime.value = null;
+    archiveStatus.value = "idle";
+    archiveError.value = "";
+    lastArchivePath.value = "";
+    const idlePorts = targets.map((s) => s.port);
 
     // Acquire ports through the port-manager before opening them in Rust.
     // Ports held by another feature are reported to the user (dialog) and
     // skipped — batch-auth never preempts an active owner.
-    const acquiredPorts = await acquireBatchPorts(idlePorts);
+    const acquiredPorts = await claimTargets(idlePorts);
     const blockedPorts = idlePorts.filter((p) => !acquiredPorts.includes(p));
     for (const port of blockedPorts) {
       const owner = usePortManagerStore().currentOwner(port) ?? "?";
@@ -638,7 +716,8 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
       });
     }
 
-    currentBatchPorts.value = acquiredPorts;
+    // An empty run must not fall back to counting untouched prior results.
+    currentBatchPorts.value = acquiredPorts.length ? acquiredPorts : idlePorts;
     for (const port of acquiredPorts) {
       updateSlot(port, {
         // Flash-only slots never read a MAC; show them as flashing right away.
@@ -657,37 +736,15 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
       return;
     }
 
-    const { invoke } = await import("@tauri-apps/api/core");
-    const fw =
-      canFlash.value && flashFirmware.value
-        ? firmwarePath.value || undefined
-        : undefined;
-    let flashStartHex: string | undefined;
-    let flashEndHex: string | undefined;
-    if (fw) {
-      const m = chipManifest(chipId.value);
-      const preset = m.erasePresets.fullChipNoRf ?? m.erasePresets.fullChip;
-      flashStartHex = preset?.start ?? "0x00000000";
-      flashEndHex = preset?.end ?? m.flashSize;
-    }
-    const config: BatchAuthStartConfig = {
-      chipId: chipId.value,
-      baudRate: baudRate.value,
-      authBaudRate: authBaudRate.value,
-      firmwarePath: fw,
-      flashStartHex,
-      flashEndHex,
-      excelPath: authConfig.value.excelPath,
-      conflictPolicy: authConfig.value.conflictPolicy,
-      authStorage: authConfig.value.authStorage,
-      commandPrefix: resolvedPrefix,
-      authorizeEnabled: authorizeEnabled.value,
-    };
+    await submitBatch(config, acquiredPorts);
+  }
+
+  async function claimTargets(ports: string[]) {
+    acquiring.value = true;
     try {
-      captureRunConfig(config);
-      await invoke("batch_auth_start", { config, ports: acquiredPorts });
-    } catch (e) {
-      failPortsOnStartError(acquiredPorts, e);
+      return await acquireBatchPorts(ports);
+    } finally {
+      acquiring.value = false;
     }
   }
 
@@ -697,37 +754,22 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
 
   async function retryFailed() {
     if (!canRetry.value) return;
-    completionBanner.value = null;
-    for (const slot of slots.value.filter(
-      (s) =>
-        (s.status === "failed" &&
-          !s.cancelledAfterWrite &&
-          !s.writeUncertain) ||
-        s.status === "no_code",
-    )) {
-      updateSlot(slot.port, {
-        status: "idle",
-        progress: 0,
-        currentPhase: "",
-        error: undefined,
-        excelError: undefined,
-        cancelledAfterWrite: undefined,
-        writeUncertain: undefined,
-      });
-    }
-    await startBatch();
+    await startTargets(retryTargets.value);
   }
 
   async function retryPort(port: string) {
-    if (archiveStatus.value === "archiving") return;
-    if (configurationDisabledReason.value) return;
-    if (!isTauriRuntime()) return;
+    if (retryPortDisabledReason.value) return;
     const resolvedPrefix = authorizeEnabled.value ? commandPrefix.value : "";
     if (resolvedPrefix === null) return;
     const slot = findSlot(port);
     if (!slot) return;
     if (slot.status !== "failed" && slot.status !== "no_code") return;
-    if (slot.cancelledAfterWrite || slot.writeUncertain) return;
+    if (isQuarantinedSlot(slot)) return;
+    const config = buildStartConfig(resolvedPrefix);
+    cancelledPorts.delete(port);
+    completionBanner.value = null;
+    if (!currentBatchPorts.value.includes(port))
+      currentBatchPorts.value.push(port);
     updateSlot(port, {
       status: "idle",
       progress: 0,
@@ -740,7 +782,7 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
     batchEndTime.value = null;
     completedArchive.value = null;
     // Acquire the single retry port; if it's now held elsewhere, abort cleanly.
-    const acquired = await acquireBatchPorts([port]);
+    const acquired = await claimTargets([port]);
     if (!acquired.includes(port)) {
       const owner = usePortManagerStore().currentOwner(port) ?? "?";
       updateSlot(port, {
@@ -754,38 +796,8 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
       status: authorizeEnabled.value ? "reading_mac" : "flashing",
       currentPhase: authorizeEnabled.value ? "reading_mac" : "",
     });
-    const { invoke } = await import("@tauri-apps/api/core");
-    const fw =
-      canFlash.value && flashFirmware.value
-        ? firmwarePath.value || undefined
-        : undefined;
-    let flashStartHex: string | undefined;
-    let flashEndHex: string | undefined;
-    if (fw) {
-      const m = chipManifest(chipId.value);
-      const preset = m.erasePresets.fullChipNoRf ?? m.erasePresets.fullChip;
-      flashStartHex = preset?.start ?? "0x00000000";
-      flashEndHex = preset?.end ?? m.flashSize;
-    }
-    const config: BatchAuthStartConfig = {
-      chipId: chipId.value,
-      baudRate: baudRate.value,
-      authBaudRate: authBaudRate.value,
-      firmwarePath: fw,
-      flashStartHex,
-      flashEndHex,
-      excelPath: authConfig.value.excelPath,
-      conflictPolicy: authConfig.value.conflictPolicy,
-      authStorage: authConfig.value.authStorage,
-      commandPrefix: resolvedPrefix,
-      authorizeEnabled: authorizeEnabled.value,
-    };
-    try {
-      captureRunConfig(config);
-      await invoke("batch_auth_start", { config, ports: [port] });
-    } catch (e) {
-      failPortsOnStartError([port], e);
-    }
+    captureRunConfig(config);
+    await submitBatch(config, [port]);
   }
 
   async function cancelPort(port: string) {
@@ -801,55 +813,45 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
   }
 
   async function readPort(port: string) {
-    if (archiveStatus.value === "archiving") return;
-    if (!isTauriRuntime()) return;
-    const resolvedPrefix = commandPrefix.value;
-    if (resolvedPrefix === null) return;
     const slot = findSlot(port);
     if (!slot || ACTIVE_STATUSES.includes(slot.status)) return;
-    // read_auth_probe opens the serial port in Rust, so it must go through the
-    // port-manager like any real port-open. Aborted probe rolls back to idle.
-    const acquired = await acquireBatchPorts([port]);
-    if (!acquired.includes(port)) return;
-    updateSlot(port, { status: "reading", readError: undefined });
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("batch_auth_read_ports", {
-      config: {
-        chipId: chipId.value,
-        baudRate: authBaudRate.value,
-        authStorage: authConfig.value.authStorage,
-        commandPrefix: resolvedPrefix,
-      },
-      ports: [port],
-    });
+    await readPorts([port]);
   }
 
   async function readAll() {
-    if (archiveStatus.value === "archiving") return;
-    if (!isTauriRuntime()) return;
+    if (!canReadAll.value) return;
+    await readPorts(slots.value.map((s) => s.port));
+  }
+
+  async function readPorts(ports: string[]) {
     const resolvedPrefix = commandPrefix.value;
-    if (resolvedPrefix === null) return;
-    const readable = slots.value.filter(
-      (s) => !ACTIVE_STATUSES.includes(s.status),
-    );
-    if (!readable.length) return;
-    const allPorts = readable.map((s) => s.port);
-    // Acquire all readable ports; only probe the subset we now own.
-    const acquired = await acquireBatchPorts(allPorts);
-    if (acquired.length === 0) return;
-    for (const p of acquired) {
-      updateSlot(p, { status: "reading", readError: undefined });
+    if (readDisabledReason.value || resolvedPrefix === null) return;
+    const acquired = await claimTargets(ports);
+    if (!acquired.length) return;
+    const previous = new Map<string, BatchSlotStatus>();
+    for (const port of acquired) {
+      previous.set(port, findSlot(port)?.status ?? "idle");
+      updateSlot(port, { status: "reading", readError: undefined });
     }
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("batch_auth_read_ports", {
-      config: {
-        chipId: chipId.value,
-        baudRate: authBaudRate.value,
-        authStorage: authConfig.value.authStorage,
-        commandPrefix: resolvedPrefix,
-      },
-      ports: acquired,
-    });
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("batch_auth_read_ports", {
+        config: {
+          chipId: chipId.value,
+          baudRate: authBaudRate.value,
+          authStorage: authConfig.value.authStorage,
+          commandPrefix: resolvedPrefix,
+        },
+        ports: acquired,
+      });
+    } catch (error) {
+      const readError = error instanceof Error ? error.message : String(error);
+      for (const [port, status] of previous) {
+        if (findSlot(port)?.status !== "reading") continue;
+        updateSlot(port, { status, readError });
+        releasePortIfClaimed(port);
+      }
+    }
   }
 
   // ── Archive ───────────────────────────────────────────────────────────────
@@ -874,7 +876,10 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
       batchStartTime: batchStartTime.value,
       batchEndTime: batchEndTime.value,
       currentBatchPorts: [...currentBatchPorts.value],
-      slots: slots.value.map((slot) => ({ ...slot })),
+      slots: slots.value.map((slot) => ({
+        ...slot,
+        cancelled: cancelledPorts.has(slot.port),
+      })),
       cumulativeStats: {
         flash: { ...cumulativeStats.value.flash },
         auth: { ...cumulativeStats.value.auth },
@@ -1006,6 +1011,7 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
         cumulativeStats.value.flash.fail++;
       } else {
         // cancelled — not counted in cumulative
+        cancelledPorts.add(port);
         updateSlot(port, { status: "idle", progress: 0, currentPhase: "" });
       }
       releasePortIfClaimed(port);
@@ -1096,7 +1102,7 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
       releasePortIfClaimed(port);
       checkBatchCompletion();
     } else if (step === "cancelled") {
-      // Rust cancelled the slot (e.g. user hit cancel mid-flight).
+      cancelledPorts.add(port);
       // Reset to idle so the slot can be retried without remove+re-add.
       updateSlot(port, {
         status: "idle",
@@ -1235,7 +1241,18 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
     const skipped = batchSlots.filter((s) => s.status === "skipped").length;
 
     batchEndTime.value = Date.now();
-    if (done === 0 && failed === 0 && skipped > 0) {
+    const cancelled = batchSlots.filter((s) =>
+      cancelledPorts.has(s.port),
+    ).length;
+    if (cancelled > 0) {
+      completionBanner.value = {
+        kind: "cancelled",
+        done,
+        failed,
+        skipped,
+        cancelled,
+      };
+    } else if (done === 0 && failed === 0 && skipped > 0) {
       completionBanner.value = { kind: "all-skipped", count: skipped };
     } else if (failed === 0) {
       completionBanner.value = { kind: "all-success", count: done };
@@ -1402,10 +1419,15 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
     }
     if (!unlistenFwProgress) {
       unlistenFwProgress = await listen<{
+        requestId: number;
         bytesDone: number;
         bytesTotal: number;
       }>("auth-firmware-download-progress", ({ payload }) => {
-        if (payload.bytesTotal > 0) {
+        if (
+          payload.requestId === firmwareGeneration &&
+          defaultFirmwareStatus.value === "downloading" &&
+          payload.bytesTotal > 0
+        ) {
           firmwareDownloadProgress.value = Math.round(
             (payload.bytesDone / payload.bytesTotal) * 100,
           );
@@ -1485,19 +1507,14 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
     }
   });
 
-  // The default-firmware list is per-chip: on chip switch, drop the previous
-  // chip's list and firmware path (the manifest may have nothing at all for
-  // the new chip) and reload. An in-flight manifest load already filters by
-  // the new chipId on completion, so it is not restarted.
-  watch(chipId, () => {
-    if (firmwareSource.value !== "default") return;
-    firmwarePath.value = "";
-    defaultFirmwareEntries.value = [];
-    defaultFirmwareError.value = "";
-    if (defaultFirmwareStatus.value !== "loading") {
-      void loadDefaultFirmwareList();
-    }
-  });
+  // Invalidate immediately, including A → B → A within the same Vue tick.
+  watch(
+    chipId,
+    () => {
+      if (firmwareSource.value === "default") void loadDefaultFirmwareList();
+    },
+    { flush: "sync" },
+  );
 
   return {
     // State
@@ -1524,7 +1541,7 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
     portsLoading,
     portsError,
     lastScannedPorts,
-    configurationDisabledReason,
+    retryPortDisabledReason,
     archiveStatus,
     archiveError,
     lastArchivePath,
@@ -1540,6 +1557,7 @@ export const useBatchFlashAuthStore = defineStore("batch-flash-auth", () => {
     canCancel,
     canRetry,
     canReadAll,
+    readDisabledReason,
     commandPrefixValid,
     canArchive,
     filterActive,

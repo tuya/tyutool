@@ -41,7 +41,7 @@ const authBaudRateStr = computed({
 });
 
 const firmwareControlsDisabled = computed(
-  () => store.isBusy || !store.flashFirmware,
+  () => !isTauriRuntime() || store.isBusy || !store.flashFirmware,
 );
 
 async function browseFirmware() {
@@ -51,7 +51,12 @@ async function browseFirmware() {
   const file = await open({
     filters: [{ name: "Binary", extensions: ["bin"] }],
   });
-  if (typeof file === "string") store.firmwarePath = file;
+  if (
+    typeof file === "string" &&
+    store.firmwareSource === "local" &&
+    !firmwareControlsDisabled.value
+  )
+    store.setLocalFirmwarePath(file);
 }
 
 const versionOptions = computed<TySelectOption[]>(() =>

@@ -21,15 +21,14 @@ type AutoSaveLine = Pick<DebugLogLine, "direction" | "tsMs" | "text">;
 
 /**
  * Drive the periodic flush of the live serial buffer to disk for the
- * SerialDebugPage. Lifecycle:
+ * lifetime of the app, independently of navigation. Lifecycle:
  *   - port open               → create file, start a 5 s flush interval
  *   - port close              → final flush, drop the path
  *   - autoSave toggle / dir   → start/stop matching open state
  *   - page deactivation       → keep flushing while the serial session remains open
  *   - component unmount       → stop the interval and unregister store callbacks
  *
- * Kept out of the page component so the component template stays focused
- * on layout. Tauri-only (the invoke() call); harmless in web/dev runtime
+ * Tauri-only (the invoke() call); harmless in web/dev runtime
  * because s.autoSaveDir is never populated there.
  */
 export function useSerialAutoSave(s: SerialDebugStore): void {
@@ -445,6 +444,8 @@ export function useSerialAutoSave(s: SerialDebugStore): void {
     queueFlushRequested = false;
     if (continuationTimer !== null) clearTimeout(continuationTimer);
   });
+
+  if (s.open) startAutoSave();
 
   // Start/stop when port opens or closes
   watch(

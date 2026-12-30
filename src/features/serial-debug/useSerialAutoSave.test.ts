@@ -254,6 +254,31 @@ describe("useSerialAutoSave", () => {
     );
   }
 
+  it("starts for an already open post-flash port and saves the first line exactly once", async () => {
+    const s = useSerialDebugStore();
+    s.port = "COM3";
+    s.autoSave = true;
+    s.autoSaveDir = "/logs";
+    s.open = true;
+    mountAutoSave(s);
+    await settle();
+    expect(s.sessionAutoSavePath).not.toBeNull();
+    s.appendChunk({
+      direction: "rx",
+      tsMs: 1000,
+      bytes: [...Buffer.from("boot-1\n")],
+    });
+    s.open = false;
+    await nextTick();
+    await settle();
+    await settle();
+    expect(
+      writtenContents()
+        .join("")
+        .match(/boot-1/g),
+    ).toHaveLength(1);
+  });
+
   it("waits for an in-flight flush to finish before dropping the session path", async () => {
     const s = useSerialDebugStore();
     host = document.createElement("div");

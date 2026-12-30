@@ -545,6 +545,9 @@
       "portsFound": "Available ports: {list}",
       "noPortsFound": "No serial ports found. Check device connection and click Refresh.",
       "noPortsFoundWebServeHint": "Browser preview lists ports from local tyutool-cli serve (default ws://127.0.0.1:9527). On macOS, only /dev/cu.* USB serial devices are shown.",
+      "jobDisconnected": "Connection lost. The result is unknown. Reconnect and check the device before retrying.",
+      "invalidJobResult": "The local service returned an invalid job result.",
+      "missingReadFile": "No readback file was received. Check the local service version and retry.",
       "wsConnectFailed": "WS: could not connect to tyutool-cli serve (ws://127.0.0.1:9527)",
       "deviceResetTimeout": "deviceReset timed out — recompile and start tyutool-cli serve (must support device_reset), and confirm ws://127.0.0.1:9527 is reachable",
       "serialDebugDeviceResetTimeout": "serialDebugDeviceReset timed out — recompile and start tyutool-cli serve (must support serial_debug_device_reset), and confirm ws://127.0.0.1:9527 is reachable",
@@ -1111,6 +1114,7 @@
       "excelInvalid": "Auth table is invalid — please fix or reselect the file",
       "readAll": "Read All",
       "readAllHint": "Read MAC and auth status for all ports",
+      "desktopHint": "Use the desktop app to select files, read devices and run batch tasks.",
       "readAllBusy": "Busy, cannot read now",
       "archiveInProgress": "Archive in progress"
     },
@@ -1208,6 +1212,7 @@
       "excelLine": "Auth table: {path}"
     },
     "completion": {
+      "cancelled": "Batch stopped. {cancelled} cancelled, {done} succeeded, {failed} failed, {skipped} skipped.",
       "allSkipped": "Batch complete: {count} skipped (already authorized)",
       "allSuccess": "Batch complete: all {count} succeeded",
       "allFailed": "Batch failed entirely — check connections and retry",

@@ -80,6 +80,7 @@ describe("buildBatchArchiveSummary", () => {
       failed: 1,
       skipped: 0,
       noCode: 1,
+      cancelled: 0,
     });
     expect(lastRun.durationMs).toBe(60_000);
     expect(lastRun.ports).toEqual(["COM3", "COM4", "COM5"]);

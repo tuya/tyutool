@@ -4,8 +4,12 @@ import TyToast from "@/components/TyToast.vue";
 import AppShell from "@/components/AppShell.vue";
 import { useAutoUpdate } from "@/composables/useAutoUpdate";
 
+import { useSerialAutoSave } from "@/features/serial-debug/useSerialAutoSave";
+import { useSerialDebugStore } from "@/stores/serial-debug";
 import { usePostFlashDebug } from "@/composables/usePostFlashDebug";
 
+// A post-flash port may open before the serial page has ever been visited.
+useSerialAutoSave(useSerialDebugStore());
 const notice = usePostFlashDebug();
 useAutoUpdate();
 </script>

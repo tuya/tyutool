@@ -133,6 +133,9 @@ pub enum ServerMessage {
         request_id: String,
     },
     SerialPortsChanged,
+    PortsError {
+        message: String,
+    },
     Ports {
         ports: Vec<SerialPortEntry>,
     },
@@ -539,8 +542,7 @@ async fn handle_connection_in(
                 });
             }
             ClientMessage::ListPorts => {
-                let ports = list_serial_ports().unwrap_or_default();
-                let _ = sink_tx.send(ServerMessage::Ports { ports });
+                let _ = sink_tx.send(ports_response(list_serial_ports()));
             }
             ClientMessage::ProbeChip { port, request_id } => {
                 // A blocking serial operation cannot be aborted by dropping its
@@ -1111,73 +1113,55 @@ async fn handle_run_job(
         confirm_store.ask()
     }));
 
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
-
-    // Run job in a blocking thread; collect file output there too.
+    // Hold the terminal event until the browser has its readback. Both messages
+    // use the same queue, and unsuccessful reads never publish a partial file.
+    use tyutool_core::{FlashEvent, FlashResult};
+    let started = std::time::Instant::now();
+    let progress_tx = sink_tx.clone();
     let handle = tokio::task::spawn_blocking(move || {
-        let result = run_job(&job_clone, &cancel, |p| {
-            if let Ok(v) = serde_json::to_value(&p) {
-                let _ = tx.send(v);
+        let result = run_job(&job_clone, &cancel, |event| {
+            if !matches!(event, FlashEvent::Done { .. }) {
+                if let Ok(payload) = serde_json::to_value(event) {
+                    let _ = progress_tx.send(ServerMessage::Progress { payload });
+                }
             }
         });
-
-        // Read output file inside the blocking thread before returning
-        let file_b64 = if let Some(ref path) = read_path {
-            let b64 = std::fs::read(path)
-                .ok()
-                .map(|b| base64::engine::general_purpose::STANDARD.encode(&b));
-            let _ = std::fs::remove_file(path);
-            b64
+        if let Some(path) = read_path {
+            let output = result.and_then(|()| {
+                std::fs::read(&path).map_err(|error| {
+                    tyutool_core::FlashError::Plugin(format!("Cannot read output file: {error}"))
+                })
+            });
+            let _ = std::fs::remove_file(&path);
+            let bytes = output?;
+            let name = std::path::Path::new(&path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("read.bin");
+            let content = base64::engine::general_purpose::STANDARD.encode(bytes);
+            let payload =
+                serde_json::json!({ "kind": "file_content", "name": name, "content": content });
+            let _ = progress_tx.send(ServerMessage::Progress { payload });
+            Ok(())
         } else {
-            None
-        };
-
-        (result, file_b64)
+            result
+        }
     });
 
-    // Forward all progress from `run_job` (including `Done`). Only synthesize `Done` below if
-    // the job never emitted one (e.g. serialization skip) — otherwise Authorize + `Ok(())`
-    // after `run_job` returned `Ok(())` would incorrectly send `{ ok: true }`.
-    let mut saw_done = false;
-    while let Some(payload) = rx.recv().await {
-        if payload
-            .get("kind")
-            .and_then(|k| k.as_str())
-            .is_some_and(|k| k == "done")
-        {
-            saw_done = true;
-        }
+    let result = handle
+        .await
+        .unwrap_or_else(|error| Err(tyutool_core::FlashError::Plugin(error.to_string())));
+    let elapsed_secs = started.elapsed().as_secs_f64();
+    let result = match result {
+        Ok(()) => FlashResult::Ok { elapsed_secs },
+        Err(tyutool_core::FlashError::Cancelled) => FlashResult::Cancelled { elapsed_secs },
+        Err(error) => FlashResult::Err {
+            message: error.to_string(),
+            elapsed_secs,
+        },
+    };
+    if let Ok(payload) = serde_json::to_value(FlashEvent::Done { result }) {
         let _ = sink_tx.send(ServerMessage::Progress { payload });
-    }
-    // Channel closed → blocking task has finished
-
-    let (result, file_b64) = handle.await.unwrap_or((
-        Err(tyutool_core::FlashError::Plugin(
-            "task panicked".to_string(),
-        )),
-        None,
-    ));
-
-    // For read mode: send file_content message before Done
-    if let Some(b64) = file_b64 {
-        let path_str = job.read_file_path.as_deref().unwrap_or("read.bin");
-        let name = std::path::Path::new(path_str)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("read.bin");
-        let payload = serde_json::json!({ "kind": "file_content", "name": name, "content": b64 });
-        let _ = sink_tx.send(ServerMessage::Progress { payload });
-    }
-
-    if !saw_done {
-        let (ok, message) = match &result {
-            Ok(()) => (true, None),
-            Err(e) => (false, Some(e.to_string())),
-        };
-        let done_payload = serde_json::json!({ "kind": "done", "ok": ok, "message": message });
-        let _ = sink_tx.send(ServerMessage::Progress {
-            payload: done_payload,
-        });
     }
 
     // Clean up temp files
@@ -1187,6 +1171,15 @@ async fn handle_run_job(
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
+
+fn ports_response(result: Result<Vec<SerialPortEntry>, tyutool_core::FlashError>) -> ServerMessage {
+    match result {
+        Ok(ports) => ServerMessage::Ports { ports },
+        Err(error) => ServerMessage::PortsError {
+            message: error.to_string(),
+        },
+    }
+}
 
 fn decode_to_temp(b64: &str, prefix: &str) -> anyhow::Result<String> {
     let bytes = base64::engine::general_purpose::STANDARD
@@ -1321,6 +1314,64 @@ mod tests {
             .await
             .expect("connection cleanup")
             .expect("handler join");
+    }
+
+    #[tokio::test]
+    async fn read_delivers_bytes_before_single_success_and_reports_missing_output(
+    ) -> anyhow::Result<()> {
+        let path = std::path::PathBuf::from(temp_path(
+            &format!("tyutool-read-test-{}", std::process::id()),
+            "bin",
+        ));
+        for available in [true, false] {
+            if available {
+                std::fs::write(&path, [0, 1, 2])?;
+            }
+            let job: FlashJob = serde_json::from_value(serde_json::json!({
+                "mode":"read","chipId":"MOCK","port":"mock","baudRate":115200,"readFilePath":path
+            }))?;
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            handle_run_job(
+                tx,
+                Arc::new(AtomicBool::new(false)),
+                job,
+                None,
+                None,
+                Arc::new(tyutool_core::ConfirmSlot::new()),
+            )
+            .await;
+            let mut frames = vec![];
+            while let Some(frame) = rx.recv().await {
+                if let ServerMessage::Progress { payload } = frame {
+                    if payload["kind"] == "file_content" || payload["kind"] == "done" {
+                        frames.push(payload);
+                    }
+                }
+            }
+            assert!(!path.exists());
+            if available {
+                assert_eq!(frames.len(), 2);
+                assert_eq!(frames[0]["content"], "AAEC");
+                assert!(frames[1].pointer("/result/ok").is_some());
+            } else {
+                assert_eq!(frames.len(), 1);
+                assert!(frames[0].pointer("/result/err/message").is_some());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn enumeration_errors_are_not_an_empty_scan() {
+        let result = ports_response(Err(tyutool_core::FlashError::Plugin(
+            "cannot enumerate".into(),
+        )));
+        assert!(
+            matches!(result, ServerMessage::PortsError {message} if message.contains("cannot enumerate"))
+        );
+        assert!(
+            matches!(ports_response(Ok(vec![])), ServerMessage::Ports { ports } if ports.is_empty())
+        );
     }
 
     #[test]

@@ -545,6 +545,9 @@
       "portsFound": "发现可用串口：{list}",
       "noPortsFound": "未发现可用串口，请检查设备连接后点击刷新。",
       "noPortsFoundWebServeHint": "浏览器预览通过本机 tyutool-cli serve（默认 ws://127.0.0.1:9527）枚举串口。若在 macOS 上使用 USB 转串口，仅会列出 /dev/cu.* 设备。",
+      "jobDisconnected": "连接已断开，任务结果未知。请重新连接并核对设备状态后再重试。",
+      "invalidJobResult": "本地服务返回的任务结果格式不正确。",
+      "missingReadFile": "未收到回读文件，请检查本地服务版本后重试。",
       "wsConnectFailed": "WS：无法连接到 tyutool-cli serve (ws://127.0.0.1:9527)",
       "deviceResetTimeout": "deviceReset 超时 — 请重新编译并启动 tyutool-cli serve（需支持 device_reset），并确认 ws://127.0.0.1:9527 可达",
       "serialDebugDeviceResetTimeout": "serialDebugDeviceReset 超时 — 请重新编译并启动 tyutool-cli serve（需支持 serial_debug_device_reset），并确认 ws://127.0.0.1:9527 可达",
@@ -1111,6 +1114,7 @@
       "excelInvalid": "授权表无效，请修复或重新选择文件",
       "readAll": "全部读取",
       "readAllHint": "读取所有串口的 MAC 和授权状态",
+      "desktopHint": "请在桌面应用中选择文件、读取设备或执行批量任务。",
       "readAllBusy": "任务进行中，不可读取",
       "archiveInProgress": "正在归档"
     },
@@ -1208,6 +1212,7 @@
       "excelLine": "授权表：{path}"
     },
     "completion": {
+      "cancelled": "批次已停止。已取消 {cancelled} 台，成功 {done} 台，失败 {failed} 台，跳过 {skipped} 台。",
       "allSkipped": "本次批次完成：{count} 台已跳过（设备已授权）",
       "allSuccess": "本次批次完成：{count} 台全部成功",
       "allFailed": "本次批次全部失败，请检查连接后重试",

@@ -177,6 +177,7 @@ pub fn prune_trace_files(log_dir: &Path) {
 }
 
 /// Return the most recently modified `*.log` file in `dir`.
+/// This includes same-second session suffixes (`-s2`) and numbered rolls.
 fn pick_active_log(dir: &Path) -> Option<PathBuf> {
     std::fs::read_dir(dir)
         .ok()?

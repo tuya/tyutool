@@ -554,6 +554,27 @@ describe("checkBatchCompletion banner", () => {
     return store.completionBanner;
   }
 
+  it.each([0, 1])(
+    "distinguishes cancellation with %i completed ports",
+    (done) => {
+      const store = useBatchFlashAuthStore();
+      store.slots = [slot("a", "authorizing"), slot("b", "authorizing")];
+      store.batchStartTime = 1;
+      store.currentBatchPorts = ["a", "b"];
+      store.handleAuthProgress({
+        port: "a",
+        step: done ? "done" : "cancelled",
+      });
+      store.handleAuthProgress({ port: "b", step: "cancelled" });
+      expect(store.completionBanner).toMatchObject({
+        kind: "cancelled",
+        done,
+        cancelled: 2 - done,
+      });
+      expect(store.cumulativeStats.auth.total).toBe(done);
+    },
+  );
+
   it("all-success when every device done", () => {
     expect(runWith([slot("a", "done"), slot("b", "done")])).toEqual({
       kind: "all-success",
@@ -859,8 +880,10 @@ describe("useBatchFlashAuthStore firmware source", () => {
 
   it("switching back to local resets default-firmware status", () => {
     const store = useBatchFlashAuthStore();
+    store.setLocalFirmwarePath("/tmp/old-chip.bin");
     store.setFirmwareSource("default");
     store.setFirmwareSource("local");
+    expect(store.firmwarePath).toBe("");
     expect(store.firmwareSource).toBe("local");
     expect(store.defaultFirmwareStatus).toBe("idle");
   });
@@ -1583,6 +1606,67 @@ describe("default firmware list — per-chip isolation", () => {
     expect(store.firmwarePath).toBe("/my/local.bin");
   });
 
+  it("blocks the old binary during a version change, including retries", async () => {
+    let finish!: (path: string) => void;
+    const store = await setupStore(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    store.chipId = "t5ai";
+    store.authorizeEnabled = false;
+    store.addPorts(["COM3"]);
+    store.slots[0].status = "failed";
+    store.setFirmwareSource("default");
+    await store.loadDefaultFirmwareList();
+    const first = store.downloadDefaultFirmware("1.0.0");
+    finish("/old.bin");
+    await first;
+    expect(store.canStart).toBe(true);
+    const second = store.downloadDefaultFirmware("1.1.0");
+    expect(store.firmwarePath).toBe("");
+    expect(store.canStart).toBe(false);
+    expect(store.canRetry).toBe(false);
+    finish("/new.bin");
+    await second;
+    expect(store.firmwarePath).toBe("/new.bin");
+    expect(store.canStart).toBe(true);
+  });
+
+  it("ignores stale completions and errors after A → B → A or local selection", async () => {
+    const pending: Array<{
+      resolve: (path: string) => void;
+      reject: (err: Error) => void;
+    }> = [];
+    const store = await setupStore(
+      () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
+    );
+    store.chipId = "t5ai";
+    store.setFirmwareSource("default");
+    await store.loadDefaultFirmwareList();
+    const a = store.downloadDefaultFirmware("1.0.0");
+    const b = store.downloadDefaultFirmware("1.1.0");
+    const c = store.downloadDefaultFirmware("1.0.0");
+    pending[0].resolve("/stale.bin");
+    await a;
+    expect(store.firmwarePath).toBe("");
+    expect(store.firmwareDownloadProgress).toBe(0);
+    pending[2].resolve("/new.bin");
+    await c;
+    pending[1].reject(new Error("late failure"));
+    await b;
+    expect(store.firmwarePath).toBe("/new.bin");
+    expect(store.defaultFirmwareStatus).toBe("ready");
+    const d = store.downloadDefaultFirmware("1.1.0");
+    store.setFirmwareSource("local");
+    store.setLocalFirmwarePath("/local.bin");
+    pending[3].resolve("/obsolete.bin");
+    await d;
+    expect(store.firmwarePath).toBe("/local.bin");
+    expect(store.defaultFirmwareStatus).toBe("idle");
+  });
+
   it("a download that finishes after a chip switch does not set the firmware path", async () => {
     let resolveDownload!: (path: string) => void;
     const store = await setupStore(
@@ -2027,6 +2111,102 @@ describe("port-manager integration", () => {
     await new Promise((r) => setTimeout(r, 0));
     return { store, pm, invoke };
   }
+
+  it("retries only eligible failures in the desktop IPC and the new run", async () => {
+    const { store, pm, invoke } = await setupStore();
+    store.addPorts(["COM7", "COM8", "COM9", "COM10"]);
+    store.slots[0].status = "failed";
+    store.slots[1].status = "done";
+    store.slots[2].status = "skipped";
+    store.slots[3].status = "no_code";
+    store.slots[4].status = "failed";
+    store.slots[4].writeUncertain = true;
+    await store.retryFailed();
+    expect(invoke).toHaveBeenCalledWith("batch_auth_start", {
+      ports: ["COM3", "COM8"],
+      config: expect.anything(),
+    });
+    expect(store.currentBatchPorts).toEqual(["COM3", "COM8"]);
+    expect(store.slots.map((s) => s.status)).toEqual([
+      "reading_mac",
+      "done",
+      "skipped",
+      "reading_mac",
+      "failed",
+      "idle",
+    ]);
+    expect(pm.currentOwner("COM5")).toBeNull();
+    store.cleanup();
+  });
+
+  it("keeps the finished slot intact while the other port is running", async () => {
+    const { store, invoke } = await setupStore();
+    await store.startBatch();
+    store.handleAuthProgress({ port: "COM3", step: "done" });
+    await store.readPort("COM3");
+    expect(invoke).not.toHaveBeenCalledWith(
+      "batch_auth_read_ports",
+      expect.anything(),
+    );
+    store.handleAuthProgress({ port: "COM5", step: "done" });
+    expect(store.completionBanner).toEqual({ kind: "all-success", count: 2 });
+    expect(store.canArchive).toBe(true);
+    store.cleanup();
+  });
+
+  it("waits for an independent read before reopening the previous batch", async () => {
+    const { store, invoke } = await setupStore();
+    await store.startBatch();
+    store.handleAuthProgress({
+      port: "COM3",
+      step: "failed",
+      error: "timeout",
+    });
+    store.handleAuthProgress({ port: "COM5", step: "done" });
+    const finished = store.batchEndTime;
+    expect(finished).toEqual(expect.any(Number));
+    await vi.waitFor(() => expect(store.excelLoading).toBe(false));
+    expect(store.readDisabledReason).toBeNull();
+    await store.readPort("COM5");
+    expect(store.slots[1].status).toBe("reading");
+    expect(store.retryPortDisabledReason).toBe(
+      "batchFlashAuth.toolbar.batchInProgress",
+    );
+    invoke.mockClear();
+    await store.retryPort("COM3");
+    expect(invoke).not.toHaveBeenCalledWith(
+      "batch_auth_start",
+      expect.anything(),
+    );
+    expect(store.batchEndTime).toBe(finished);
+    expect(store.slots[0].status).toBe("failed");
+    store.handleReadProgress({ port: "COM5", step: "done" });
+    await store.retryPort("COM3");
+    expect(invoke).toHaveBeenCalledWith("batch_auth_start", {
+      config: expect.anything(),
+      ports: ["COM3"],
+    });
+    store.cleanup();
+  });
+
+  it.each(["readAll", "readPort"] as const)(
+    "rolls back %s after a rejected desktop call",
+    async (action) => {
+      const { store, invoke, pm } = await setupStore();
+      store.slots[0].status = "done";
+      invoke.mockRejectedValueOnce(new Error("port still closing"));
+      await store[action]("COM3");
+      expect(store.isBusy).toBe(false);
+      expect(store.slots[0]).toMatchObject({
+        status: "done",
+        readError: "port still closing",
+      });
+      expect(pm.currentOwner("COM3")).toBeNull();
+      expect(pm.currentOwner("COM5")).toBeNull();
+      expect(store.canReadAll).toBe(true);
+      store.cleanup();
+    },
+  );
 
   it("startAuth acquires free ports before invoking batch_auth_start", async () => {
     const { store, pm, invoke } = await setupStore();

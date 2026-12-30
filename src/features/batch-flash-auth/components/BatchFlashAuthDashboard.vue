@@ -83,6 +83,8 @@ const bannerText = computed(() => {
   const b = store.completionBanner;
   if (!b) return "";
   switch (b.kind) {
+    case "cancelled":
+      return t("batchFlashAuth.completion.cancelled", { ...b });
     case "all-skipped":
       return t("batchFlashAuth.completion.allSkipped", { count: b.count });
     case "all-success":

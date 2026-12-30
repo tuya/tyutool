@@ -34,7 +34,7 @@ async function openWorkflow(
     scans: 0,
     jobs: 0,
     sent: [] as number[][],
-    outcome: "success" as "success" | "error" | "cancelled",
+    outcome: "success" as "success" | "error" | "cancelled" | "disconnect",
     errorMessage: "Port disconnected",
     phases: [] as unknown[],
     holdScan: false,
@@ -72,6 +72,10 @@ async function openWorkflow(
           }),
         );
       } else if (request.type === "run_job") {
+        if (state.outcome === "disconnect") {
+          void socket.close();
+          return;
+        }
         state.jobs++;
         for (const phase of state.phases)
           socket.send(
@@ -111,6 +115,25 @@ async function openWorkflow(
   await expect(page.locator(".main-scroll")).toBeVisible();
   return state;
 }
+
+test("a disconnected read unlocks the UI and permits a fresh read", async ({
+  page,
+}) => {
+  const state = await openWorkflow(page, "/flash");
+  const read = page.getByRole("button", { name: "Start read", exact: true });
+  await expect(page.locator("#read-dir")).toHaveCount(0);
+  state.outcome = "disconnect";
+  await read.click();
+  await expect(
+    page.getByText(/Connection lost. The result is unknown/).first(),
+  ).toBeVisible();
+  await expect(read).toBeEnabled();
+  state.outcome = "success";
+  const download = page.waitForEvent("download");
+  await read.click();
+  expect((await download).suggestedFilename()).toBe("original.bin");
+  expect(state.jobs).toBe(1);
+});
 
 test("T1 uses a 2 MiB read range and preserves the device-data tail when erasing", async ({
   page,

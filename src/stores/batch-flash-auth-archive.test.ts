@@ -48,6 +48,23 @@ describe("batch archive snapshot and recovery", () => {
     store.checkBatchCompletion();
     expect(store.canArchive).toBe(true);
   }
+  it("archives a cancellation separately from the slot's reusable UI state", async () => {
+    store.authorizeEnabled = false;
+    store.firmwarePath = "/fw.bin";
+    store.addPorts(["COM3", "COM4"]);
+    await store.startBatch();
+    for (const port of ["COM3", "COM4"])
+      store.handleAuthProgress({ port, step: "cancelled" });
+    await store.archiveBatch();
+    const args = invoke.mock.calls.find(
+      ([cmd]) => cmd === "archive_batch_cmd",
+    )?.[1] as { summaryJson: string; slotsCsv: string };
+    expect(JSON.parse(args.summaryJson).lastRun).toMatchObject({
+      completion: { kind: "cancelled", cancelled: 2 },
+      stats: { cancelled: 2, done: 0 },
+    });
+    expect(args.slotsCsv).toContain("COM3,true,cancelled");
+  });
   it("locks directory selection and archives the executed run after configuration and slots change", async () => {
     await completed();
     store.chipId = "t5ai";

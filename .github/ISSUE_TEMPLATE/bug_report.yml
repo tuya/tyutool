@@ -65,7 +65,7 @@ body:
         强烈建议附上日志：把导出的 zip 直接拖到此输入框即可上传。
         GUI：设置 → 应用日志 → 导出日志并反馈；
         CLI：日志路径见启动时打印的 `log:` 行（每次运行生成独立文件，如
-        `~/.local/share/com.tyutool.cli/logs/tyutool-<时间戳>.log`；macOS 为
+        `~/.local/share/com.tyutool.cli/logs/tyutool-<时间戳>.log`，同秒启动时可能带 `-s2` 等后缀；macOS 为
         `~/Library/Logs/com.tyutool.cli/`，Windows 为 `%LOCALAPPDATA%\com.tyutool.cli\logs\`）。
         Bridge：无导出入口，请手动附上日志文件 —— 路径同样见启动时打印的 `bridge session log:` 行
         （每次启动生成独立文件，如 `~/.local/share/com.tyutool.bridge/logs/tyutool-bridge-<时间戳>.log`；
@@ -76,7 +76,7 @@ body:
         （旧版本的 CLI/Bridge 日志在 `{数据目录}/tyutool/` 与 `{数据目录}/tyutool-bridge/`，仍可附上。）
         Strongly recommended — drag the exported log zip into this box to upload it.
         GUI: Settings → Application Logs → Export Logs & Report Issue.
-        CLI: the log path is printed in the startup banner (`log:` line).
+        CLI: the startup banner prints the log path (`log:` line). Concurrent runs may have a suffix such as `-s2`.
         Bridge: no export UI — attach the file by hand; its path is printed at startup
         (`bridge session log:` line), one file per launch under the platform log location.
         ⚠ Do NOT attach the Bridge grant file `{config dir}/com.tyutool.bridge/grants.json` —

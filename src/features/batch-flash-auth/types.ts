@@ -171,6 +171,13 @@ export interface ExcelStats {
 /** Discriminated by `kind`; carries the counts the UI needs to render a
  *  localized message (no preformatted string — translation happens in the view). */
 export type CompletionBanner =
+  | {
+      kind: "cancelled";
+      done: number;
+      failed: number;
+      skipped: number;
+      cancelled: number;
+    }
   | { kind: "all-skipped"; count: number }
   | { kind: "all-success"; count: number }
   | { kind: "all-failed" }

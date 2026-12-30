@@ -47,6 +47,27 @@ fn key_action(key: Key) -> KeyAction {
     }
 }
 
+/// Report the first error immediately, then keep stdout live without
+/// retrying every chunk or producing a misleading gap in the same file.
+struct Recording<W> {
+    writer: W,
+    failed: bool,
+}
+
+impl<W: std::io::Write> Recording<W> {
+    fn append(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        if self.failed {
+            return Ok(());
+        }
+        let result = self
+            .writer
+            .write_all(bytes)
+            .and_then(|()| self.writer.flush());
+        self.failed = result.is_err();
+        result
+    }
+}
+
 pub fn run_monitor(
     port: &str,
     baud: u32,
@@ -60,7 +81,10 @@ pub fn run_monitor(
                 .append(true)
                 .open(p)
                 .map_err(|e| format!("cannot open log file '{}': {}", p, e))?;
-            Some(Arc::new(Mutex::new(f)))
+            Some(Arc::new(Mutex::new(Recording {
+                writer: f,
+                failed: false,
+            })))
         }
         None => None,
     };
@@ -76,14 +100,15 @@ pub fn run_monitor(
     };
 
     let log_for_chunk = log_file.clone();
+    let recording_path = log_path.unwrap_or_default().to_owned();
     let on_chunk = Box::new(move |chunk: DebugChunk| {
         let mut out = std::io::stdout();
         let _ = out.write_all(&chunk.bytes);
         let _ = out.flush();
         if let Some(ref f) = log_for_chunk {
-            if let Ok(mut f) = f.lock() {
-                let _ = f.write_all(&chunk.bytes);
-                let _ = f.flush();
+            let mut recording = f.lock().unwrap_or_else(|e| e.into_inner());
+            if let Err(error) = recording.append(&chunk.bytes) {
+                eprintln!("--- Recording stopped: cannot write '{recording_path}': {error} ---");
             }
         }
     });
@@ -163,9 +188,9 @@ pub fn run_monitor(
         });
     }
 
-    loop {
+    let disconnected = loop {
         if cancel.load(Ordering::Relaxed) {
-            break;
+            break false;
         }
         let reason = disconnect_reason.lock().ok().and_then(|mut s| s.take());
         if let Some(reason) = reason {
@@ -179,7 +204,7 @@ pub fn run_monitor(
             if !detail.is_empty() {
                 eprintln!("--- Detail: {} ---", detail);
             }
-            return Ok(());
+            break true;
         }
         while let Ok(bytes) = input_rx.try_recv() {
             if let Err(e) = session.write(&bytes) {
@@ -187,17 +212,63 @@ pub fn run_monitor(
             }
         }
         std::thread::sleep(Duration::from_millis(20));
-    }
+    };
 
+    // The reader may still be finishing its last write.
     session.close();
-    eprintln!();
-    eprintln!("--- Monitor stopped ---");
+    if !disconnected {
+        eprintln!();
+        eprintln!("--- Monitor stopped ---");
+    }
+    if let Some(recording) = log_file {
+        if recording
+            .lock()
+            .map_err(|_| "recording unavailable")?
+            .failed
+        {
+            return Err("monitor recording incomplete".into());
+        }
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recording_stops_after_first_write_or_flush_error() {
+        struct Limited {
+            remaining: usize,
+            calls: usize,
+        }
+        impl std::io::Write for Limited {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                self.calls += 1;
+                let n = self.remaining.min(data.len());
+                self.remaining -= n;
+                Ok(n)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::Error::other("flush failed"))
+            }
+        }
+        for remaining in [1, 3] {
+            let mut file = Recording {
+                writer: Limited {
+                    remaining,
+                    calls: 0,
+                },
+                failed: false,
+            };
+            assert!(file.append(b"abc").is_err());
+            assert!(file.failed);
+            let calls = file.writer.calls;
+            assert!(file.append(b"more").is_ok());
+            assert_eq!(file.writer.calls, calls);
+            assert!(file.failed);
+        }
+    }
 
     #[test]
     fn ctrl_rbracket_and_ctrl_c_quit() {

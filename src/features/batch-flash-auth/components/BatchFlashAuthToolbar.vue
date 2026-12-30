@@ -1,5 +1,6 @@
 <!-- src/features/batch-flash/components/BatchFlashToolbar.vue -->
 <script setup lang="ts">
+import { isTauriRuntime } from "@/runtime";
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useBatchFlashAuthStore } from "@/stores/batch-flash-auth";
@@ -100,11 +101,9 @@ async function handleAutoAssign() {
         class="ty-btn-secondary flex items-center gap-1.5 text-sm"
         :disabled="!store.canReadAll"
         :title="
-          store.isBusy
-            ? t('batchFlashAuth.toolbar.readAllBusy')
-            : !store.commandPrefixValid
-              ? t('batchFlashAuth.config.invalidCommandPrefix')
-              : t('batchFlashAuth.toolbar.readAllHint')
+          store.readDisabledReason
+            ? t(store.readDisabledReason)
+            : t('batchFlashAuth.toolbar.readAllHint')
         "
         @click="store.readAll()"
       >
@@ -127,7 +126,7 @@ async function handleAutoAssign() {
       <button
         type="button"
         class="ty-btn-secondary text-sm"
-        :disabled="!store.canRetry"
+        :disabled="!isTauriRuntime() || !store.canRetry"
         :title="
           !store.canRetry
             ? (startDisabledHint ?? t('batchFlashAuth.toolbar.noFailedPorts'))
@@ -141,7 +140,7 @@ async function handleAutoAssign() {
       <button
         type="button"
         class="ty-btn-primary-solid text-sm"
-        :disabled="!store.canStart"
+        :disabled="!isTauriRuntime() || !store.canStart"
         :title="startDisabledHint"
         :aria-describedby="
           startDisabledHint
@@ -154,6 +153,12 @@ async function handleAutoAssign() {
         {{ t("batchFlashAuth.toolbar.start") }}
       </button>
     </div>
+    <p
+      v-if="!isTauriRuntime()"
+      class="w-full text-xs text-[var(--ty-text-muted)]"
+    >
+      {{ t("batchFlashAuth.toolbar.desktopHint") }}
+    </p>
     <div
       class="flex w-full flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs"
       aria-live="polite"

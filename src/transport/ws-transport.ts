@@ -401,32 +401,56 @@ export class WsTransport {
     }
     const ws = await this.connect();
     return new Promise<TauriSerialPortRow[]>((resolve, reject) => {
-      const timeout = setTimeout(() => {
+      const cleanup = () => {
+        clearTimeout(timeout);
         ws.removeEventListener("message", handler);
+        ws.removeEventListener("close", closed);
+        ws.removeEventListener("error", closed);
+      };
+      const closed = () => {
+        cleanup();
+        reject(new Error(i18n.global.t("flash.log.wsConnectFailed")));
+      };
+      const timeout = setTimeout(() => {
+        cleanup();
         reject(new Error("listPorts timeout"));
       }, 5000);
       const handler = (ev: MessageEvent) => {
-        let msg: { type: string; ports?: Array<string | TauriSerialPortRow> };
+        let msg: {
+          type: string;
+          ports?: Array<string | TauriSerialPortRow>;
+          message?: string;
+        };
         try {
           msg = JSON.parse(ev.data as string) as typeof msg;
         } catch {
           return;
         }
-        if (msg.type === "ports") {
-          clearTimeout(timeout);
-          ws.removeEventListener("message", handler);
+        if (msg.type === "ports_error") {
+          cleanup();
+          const error = new Error(
+            msg.message ?? i18n.global.t("flash.log.portsListFailed"),
+          );
+          error.name = "PortEnumerationError";
+          reject(error);
+        } else if (msg.type === "ports") {
+          cleanup();
           resolve(
-            (msg.ports ?? []).map((p) => {
-              if (typeof p === "string") {
-                return { path: p };
-              }
-              return p;
-            }),
+            (msg.ports ?? []).map((p) =>
+              typeof p === "string" ? { path: p } : p,
+            ),
           );
         }
       };
       ws.addEventListener("message", handler);
-      ws.send(JSON.stringify({ type: "list_ports" }));
+      ws.addEventListener("close", closed);
+      ws.addEventListener("error", closed);
+      try {
+        ws.send(JSON.stringify({ type: "list_ports" }));
+      } catch (error) {
+        cleanup();
+        reject(error);
+      }
     });
   }
 
@@ -443,7 +467,7 @@ export class WsTransport {
   ): Promise<void> {
     const ws = await this.connect();
 
-    let fileContent: string | undefined;
+    let fileContentUpload: string | undefined;
     let fileContents: string[] | undefined;
 
     if (job.mode === "flash" && job.segments && job.segments.length > 0) {
@@ -456,98 +480,106 @@ export class WsTransport {
           fileContents.push("");
         }
       }
-    } else if (firmwareFiles.length > 0 && firmwareFiles[0]) {
+    } else if (job.mode === "flash" && firmwareFiles[0]) {
       const buf = await firmwareFiles[0].arrayBuffer();
-      fileContent = bufferToBase64(buf);
+      fileContentUpload = bufferToBase64(buf);
     }
 
-    const wireJob = {
-      mode: job.mode,
-      chipId: job.chipId,
-      port: job.port,
-      baudRate: job.baudRate,
-      segments: job.segments ?? null,
-      flashStartHex: job.flashStartHex ?? null,
-      flashEndHex: job.flashEndHex ?? null,
-      eraseStartHex: job.eraseStartHex ?? null,
-      eraseEndHex: job.eraseEndHex ?? null,
-      readStartHex: job.readStartHex ?? null,
-      readEndHex: job.readEndHex ?? null,
-      readFilePath: job.readFilePath ?? null,
-      firmwarePath: job.firmwarePath ?? null,
-      authorizeUuid: job.authorizeUuid ?? null,
-      authorizeKey: job.authorizeKey ?? null,
-    };
+    // File conversion can outlive the socket. Never submit to a replacement
+    // connection or wait for a close event which has already happened.
+    if (ws.readyState !== WebSocket.OPEN || this.ws !== ws)
+      throw new Error(i18n.global.t("flash.log.wsConnectFailed"));
 
     return new Promise<void>((resolve, reject) => {
-      let pendingFileContent: { name: string; content: string } | null = null;
-
+      let fileContent: WsProgressEvent["fileContent"] = null;
+      const cleanup = () => {
+        ws.removeEventListener("message", handler);
+        ws.removeEventListener("close", closed);
+        ws.removeEventListener("error", closed);
+      };
+      const fail = (error: unknown) => {
+        cleanup();
+        reject(error);
+      };
+      const closed = () =>
+        fail(new Error(i18n.global.t("flash.log.jobDisconnected")));
       const handler = (ev: MessageEvent) => {
         let msg: {
           type: string;
           payload?: Record<string, unknown>;
           message?: string;
+          request_id?: string | null;
         };
         try {
-          msg = JSON.parse(ev.data as string) as {
-            type: string;
-            payload?: Record<string, unknown>;
-            message?: string;
-          };
+          msg = JSON.parse(ev.data as string) as typeof msg;
         } catch {
           return;
         }
-
+        // Job frames are unnumbered. Errors from correlated requests on
+        // this shared socket belong exclusively to their request handlers.
+        if (!msg || msg.request_id != null) return;
         if (msg.type === "error") {
-          ws.removeEventListener("message", handler);
-          reject(new Error(msg.message ?? "unknown error"));
+          fail(new Error(msg.message ?? "unknown error"));
           return;
         }
-
-        if (msg.type === "progress" && msg.payload) {
-          const p = msg.payload;
-          const kind = p["kind"] as string;
-
-          if (kind === "file_content") {
-            pendingFileContent = {
-              name: (p["name"] as string) ?? "read.bin",
-              content: (p["content"] as string) ?? "",
+        if (msg.type !== "progress" || !msg.payload) return;
+        const p = msg.payload;
+        if (p.kind === "file_content") {
+          if (job.mode === "read") {
+            fileContent = {
+              name: typeof p.name === "string" ? p.name : "read.bin",
+              content: typeof p.content === "string" ? p.content : "",
             };
-            return;
           }
-
-          onProgress({
-            payload: p as unknown as FlashProgressPayload,
-            fileContent: pendingFileContent,
-          });
-          pendingFileContent = null;
-
-          if (kind === "done") {
-            ws.removeEventListener("message", handler);
-            const result = p["result"] as Record<string, unknown>;
-            if ("ok" in result) {
-              resolve();
-            } else if ("cancelled" in result) {
-              reject(new Error("Cancelled"));
-            } else {
-              const errMsg = (result["err"] as Record<string, unknown>)?.[
-                "message"
-              ] as string | undefined;
-              reject(new Error(errMsg ?? "operation failed"));
-            }
-          }
+          return;
         }
+        const payload = p as unknown as FlashProgressPayload;
+        if (payload.kind !== "done") {
+          onProgress({ payload, fileContent: null });
+          return;
+        }
+        cleanup();
+        const result = payload.result;
+        if (
+          !result ||
+          typeof result !== "object" ||
+          !("ok" in result || "err" in result || "cancelled" in result)
+        ) {
+          reject(new Error(i18n.global.t("flash.log.invalidJobResult")));
+          return;
+        }
+        if ("ok" in result && job.mode === "read" && !fileContent) {
+          reject(new Error(i18n.global.t("flash.log.missingReadFile")));
+          return;
+        }
+        try {
+          onProgress({
+            payload,
+            fileContent: "ok" in result ? fileContent : null,
+          });
+        } catch (error) {
+          reject(error);
+          return;
+        }
+        if ("ok" in result) resolve();
+        else if ("cancelled" in result) reject(new Error("Cancelled"));
+        else reject(new Error(result.err?.message ?? "operation failed"));
       };
-
       ws.addEventListener("message", handler);
-      ws.send(
-        JSON.stringify({
-          type: "run_job",
-          job: wireJob,
-          ...(fileContent ? { file_content: fileContent } : {}),
-          ...(fileContents ? { file_contents: fileContents } : {}),
-        }),
-      );
+      ws.addEventListener("close", closed);
+      ws.addEventListener("error", closed);
+      try {
+        ws.send(
+          JSON.stringify({
+            type: "run_job",
+            job,
+            ...(fileContentUpload ? { file_content: fileContentUpload } : {}),
+            ...(fileContents ? { file_contents: fileContents } : {}),
+          }),
+        );
+      } catch (error) {
+        fail(error);
+      }
     });
   }
 

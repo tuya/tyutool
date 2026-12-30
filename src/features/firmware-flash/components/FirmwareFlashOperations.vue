@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch, useId } from "vue";
+import { isTauriRuntime } from "@/runtime";
 import { useI18n } from "vue-i18n";
 import { useFirmwareFlashContext } from "../context";
 import { chipManifest, erasePresetLabelKey } from "../chip-manifests";
@@ -330,7 +331,7 @@ const credentialErrors = computed(() =>
             role="tabpanel"
           >
             <!-- 保存目录 -->
-            <div>
+            <div v-if="isTauriRuntime()">
               <label for="read-dir" class="ops-field-label mb-1.5 block">{{
                 t("flash.readDir")
               }}</label>
@@ -369,6 +370,9 @@ const credentialErrors = computed(() =>
               </p>
             </div>
 
+            <p v-else class="text-xs leading-snug text-[var(--ty-text-muted)]">
+              {{ t("flash.log.browserReadNoDir") }}
+            </p>
             <!-- 文件名称 -->
             <div>
               <label for="read-filename" class="ops-field-label mb-1.5 block">{{
