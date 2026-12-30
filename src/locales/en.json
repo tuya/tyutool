@@ -288,6 +288,7 @@
       "usbUnsupported": "USB queries require Windows or Linux. Select a serial port on this system.",
       "usbFailed": "No response. Check the direct USB connection and device permissions, then try again.",
       "uartFailed": "No response. Check the port and baud rate, then put the device in UART download mode.",
+      "serveOutdated": "This version of the local service cannot read device info. Restart it with pnpm run dev:web and try again.",
       "failed": "Could not read device info. Check the connection and try again."
     },
     "backend": "Flash connection",

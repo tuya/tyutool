@@ -119,3 +119,40 @@ for (const locale of ["en", "zh-CN"]) {
     expect(requests).toHaveLength(4);
   });
 }
+
+test("legacy serve rejects device info without keeping the USB target busy", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("tyutool-locale", "zh-CN"),
+  );
+  let attempts = 0;
+  await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:9527\/?$/, (socket) => {
+    socket.onMessage((raw) => {
+      const req = JSON.parse(String(raw));
+      if (req.type === "list_ports")
+        socket.send(JSON.stringify({ type: "ports", ports: [] }));
+      if (req.type === "jieli_device_info") {
+        attempts++;
+        socket.send(
+          JSON.stringify({
+            type: "error",
+            message:
+              "unknown variant `jieli_device_info`, expected one of `list_ports`, `probe_chip` at line 1 column 27",
+          }),
+        );
+      }
+    });
+  });
+  await page.goto("/flash");
+  await page.locator("#chip-select").click();
+  await page.getByRole("option", { name: "JieLi WL82 (USB)" }).click();
+  const action = page.getByRole("button", { name: "设备信息" });
+  for (const attempt of [1, 2]) {
+    await action.click();
+    await expect(page.getByRole("dialog")).toContainText("pnpm run dev:web");
+    await page.keyboard.press("Escape");
+    await expect(action).toBeEnabled();
+    expect(attempts).toBe(attempt);
+  }
+});

@@ -323,6 +323,28 @@ it("correlates concurrent probes and cleans up on disconnect", async () => {
   expect(ws.temporaryListenerCount).toBe(0);
 });
 
+it("routes a legacy serve rejection to device info without ending a reset", async () => {
+  const t = new WsTransport();
+  const query = t.jieliDeviceInfo("auto", 921600);
+  const ws = latest();
+  ws.open();
+  await flush();
+  const reset = t.deviceReset("COM9", "T5AI");
+  await flush();
+  const outcomes = Promise.allSettled([query, reset]);
+  ws.recv({
+    type: "error",
+    message:
+      "unknown variant `jieli_device_info`, expected one of `list_ports`, `probe_chip` at line 1 column 27",
+  });
+  ws.recv({ type: "device_reset_result", ok: true });
+  expect(ws.temporaryListenerCount).toBe(0);
+  expect(await outcomes).toEqual([
+    { status: "rejected", reason: new Error("serveOutdated") },
+    { status: "fulfilled", value: undefined },
+  ]);
+});
+
 it("matches JieLi replies and errors to their request and releases listeners", async () => {
   const t = new WsTransport();
   const first = t.jieliDeviceInfo("COM9", 460800);
@@ -338,6 +360,10 @@ it("matches JieLi replies and errors to their request and releases listeners", a
   const second = t.jieliDeviceInfo("auto", 921600);
   await flush();
   const { request_id } = ws.lastSent as { request_id: string };
+  ws.recv({
+    type: "error",
+    message: "unknown variant `other`, expected one of `jieli_device_info`",
+  });
   const result = {
     chipModel: "JL UDISK",
     mode: "usbApplication",

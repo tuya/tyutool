@@ -23,6 +23,24 @@ import { i18n } from "@/i18n";
 
 const WS_PORT = "9527";
 
+type WsReply = { type: string; request_id?: string | null; message?: string };
+
+// Older serve versions reject the command during deserialization, before
+// reading request_id or starting any device I/O. Match the rejected command
+// itself, never a name in the list of expected variants.
+function rejectsDeviceInfo(msg: WsReply): boolean {
+  return (
+    msg.request_id == null &&
+    msg.type === "error" &&
+    typeof msg.message === "string" &&
+    msg.message.startsWith("unknown variant `jieli_device_info`")
+  );
+}
+
+function belongsToRequest(msg: WsReply): boolean {
+  return msg.request_id != null || rejectsDeviceInfo(msg);
+}
+
 function wsUrl(): string {
   const injected = platform.getWsUrl();
   if (injected) return injected;
@@ -101,6 +119,11 @@ export class WsTransport {
         try {
           msg = JSON.parse(event.data as string) as typeof msg;
         } catch {
+          return;
+        }
+        if (request.type === "jieli_device_info" && rejectsDeviceInfo(msg)) {
+          finish();
+          reject(new Error("serveOutdated"));
           return;
         }
         if (msg.request_id !== requestId) return;
@@ -322,7 +345,7 @@ export class WsTransport {
         } catch {
           return;
         }
-        if (msg.request_id != null) return;
+        if (belongsToRequest(msg)) return;
         if (msg.type === "error") {
           finish(() => reject(new Error(msg.message ?? "server error")));
           return;
@@ -371,7 +394,7 @@ export class WsTransport {
         } catch {
           return;
         }
-        if (msg.request_id != null) return;
+        if (belongsToRequest(msg)) return;
         if (msg.type === "error") {
           finish(() => reject(new Error(msg.message ?? "server error")));
           return;
@@ -531,7 +554,7 @@ export class WsTransport {
         }
         // Job frames are unnumbered. Errors from correlated requests on
         // this shared socket belong exclusively to their request handlers.
-        if (!msg || msg.request_id != null) return;
+        if (!msg || belongsToRequest(msg)) return;
         if (msg.type === "error") {
           fail(new Error(msg.message ?? "unknown error"));
           return;
@@ -642,7 +665,7 @@ export class WsTransport {
             resolve();
             break;
           case "error":
-            if (!(msg as { request_id?: string }).request_id)
+            if (!belongsToRequest(msg))
               fail(new Error(msg.message ?? "ws error"));
             break;
         }

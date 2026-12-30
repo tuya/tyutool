@@ -50,6 +50,8 @@ function queryError(cause: unknown) {
       return t("flash.deviceInfo.usbFailed");
     case "uartFailed":
       return t("flash.deviceInfo.uartFailed");
+    case "serveOutdated":
+      return t("flash.deviceInfo.serveOutdated");
     default:
       return t("flash.deviceInfo.failed");
   }

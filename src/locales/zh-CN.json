@@ -288,6 +288,7 @@
       "usbUnsupported": "USB 查询仅支持 Windows 和 Linux。请在当前系统上选择串口。",
       "usbFailed": "设备未响应。请检查 USB 直连和设备访问权限后重试。",
       "uartFailed": "设备未响应。请核对串口和波特率，并让设备进入串口下载模式。",
+      "serveOutdated": "当前本地服务版本不支持查询设备信息。请重新运行 pnpm run dev:web 后重试。",
       "failed": "无法读取设备信息，请检查连接后重试。"
     },
     "backend": "烧录连接",

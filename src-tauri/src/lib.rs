@@ -279,12 +279,13 @@ async fn probe_chip_cmd(port: Option<String>) -> Result<tyutool_core::ChipProbeR
 async fn jieli_device_info_cmd(
     port: String,
     baud: u32,
-) -> Result<tyutool_core::plugins::jieli::JieliDeviceInfo, &'static str> {
+) -> Result<tyutool_core::plugins::jieli::JieliDeviceInfo, String> {
     tauri::async_runtime::spawn_blocking(move || {
         tyutool_core::plugins::jieli::query_device_info(&port, baud)
     })
     .await
-    .map_err(|_| "queryFailed")?
+    .map_err(|_| "queryFailed".to_string())?
+    .map_err(String::from)
 }
 
 #[tauri::command]
