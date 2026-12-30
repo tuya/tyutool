@@ -37,6 +37,8 @@ export interface ChipManifest {
   defaultLogBaudRate: number;
   /** Total flash size (used as default read end address). */
   flashSize: string;
+  /** Standalone flash dumps, separate from reading device authorization. */
+  supportsFlashRead: boolean;
   /**
    * When true, erase UI validates half-open `[start,end)` against 4 KiB alignment
    * (ESP + Beken families).
@@ -69,6 +71,7 @@ function descriptorToManifest(desc: ChipDescriptor): ChipManifest {
     defaultAuthBaudRate: desc.defaultAuthBaudRate,
     defaultLogBaudRate: desc.defaultLogBaudRate,
     flashSize: desc.flashSize,
+    supportsFlashRead: desc.capabilities.supportsFlashRead,
     eraseRequires4KAlignment: desc.capabilities.eraseRequires4kAlignment,
     erasePresets,
   };
@@ -95,6 +98,7 @@ const AUTH_ONLY_CHIP_MANIFEST: ChipManifest = {
   defaultAuthBaudRate: 115200,
   defaultLogBaudRate: 115200,
   flashSize: "0x00000000",
+  supportsFlashRead: false,
   eraseRequires4KAlignment: false,
   erasePresets: {},
 };

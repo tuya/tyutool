@@ -446,6 +446,7 @@
     "selectPortFirst": "Select a serial port first.",
     "operationInProgress": "An operation is in progress. Wait for it to finish or cancel it.",
     "authorizationOnlyChip": "This chip option supports authorization only.",
+    "readUnsupported": "This chip does not support reading flash.",
     "asideAria": "Status & log",
     "clearResult": "Clear result",
     "progress": "Progress",

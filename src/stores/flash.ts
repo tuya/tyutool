@@ -92,6 +92,9 @@ export const useFlashStore = defineStore("flash", () => {
     chipManifest(DEFAULT_CHIP_ID).defaultAuthBaudRate,
   );
   const selectedChipId = ref<string>(DEFAULT_CHIP_ID);
+  const supportsFlashRead = computed(
+    () => chipManifest(selectedChipId.value).supportsFlashRead,
+  );
   const {
     flashBackend,
     swdPython,
@@ -286,6 +289,11 @@ export const useFlashStore = defineStore("flash", () => {
   const flashPlan = computed(() =>
     planFlash(selectedChipId.value, operationSegments.value),
   );
+
+  // Also normalize old workspaces and requests from a previous read result.
+  watch([activeTab, supportsFlashRead], ([tab, supported]) => {
+    if (tab === "read" && !supported) activeTab.value = "flash";
+  });
 
   watch(activeTab, (tab) => {
     if (workspaceRestoreMuted.value) {
@@ -1362,10 +1370,7 @@ export const useFlashStore = defineStore("flash", () => {
   const operationDisabledReasons = computed(() => {
     const reason = (kind: OpKind): string => {
       if (busy.value) return t("flash.operationInProgress");
-      if (
-        selectedChipId.value === "gd32h77x" &&
-        (kind === "erase" || kind === "read")
-      )
+      if (selectedChipId.value === "gd32h77x" && kind === "erase")
         return t("flash.gd32h77xPackageOnly");
       if (projectPortMissing.value) return t("flash.err.portUnavailable");
       if (kind !== "authorize" && selectedChipId.value === AUTH_ONLY_CHIP_ID)
@@ -1420,15 +1425,18 @@ export const useFlashStore = defineStore("flash", () => {
       : t("flash.statusDisconnected"),
   );
 
-  const tabList = computed(() => [
-    { id: "flash" as const, label: t("flash.tabs.flash") },
-    { id: "erase" as const, label: t("flash.tabs.erase") },
-    { id: "read" as const, label: t("flash.tabs.read") },
-    // UART-only TuyaOpen authorization — same for all chip platforms in the UI
-    { id: "authorize" as const, label: t("flash.tabs.authorize") },
-  ]);
+  const tabList = computed(() =>
+    [
+      { id: "flash" as const, label: t("flash.tabs.flash") },
+      { id: "erase" as const, label: t("flash.tabs.erase") },
+      { id: "read" as const, label: t("flash.tabs.read") },
+      // UART-only TuyaOpen authorization — same for all chip platforms in the UI
+      { id: "authorize" as const, label: t("flash.tabs.authorize") },
+    ].filter((tab) => tab.id !== "read" || supportsFlashRead.value),
+  );
 
   return {
+    supportsFlashRead,
     flashBackend,
     swdPython,
     swdPack,

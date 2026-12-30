@@ -27,4 +27,4 @@ packagedImage: boolean,
 /**
  * Optional device-data boundary start when not already covered by `erase_presets.auth_info` (e.g. T1).
  */
-reservedDataStart?: string | null, };
+reservedDataStart?: string | null, supportsFlashRead: boolean, };

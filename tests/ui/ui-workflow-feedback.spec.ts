@@ -135,6 +135,54 @@ test("a disconnected read unlocks the UI and permits a fresh read", async ({
   expect(state.jobs).toBe(1);
 });
 
+test("flash read follows chip support while UART authorization stays available", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 680 });
+  const state = await openWorkflow(page, "/flash");
+  const read = page.getByRole("tab", { name: "Read", exact: true });
+  const selectChip = async (name: string) => {
+    await page.locator("#chip-select").click();
+    await page.getByRole("option", { name, exact: true }).click();
+  };
+  await expect(read).toHaveAttribute("aria-selected", "true");
+  await selectChip("GD32VW553");
+  await expect(read).toHaveCount(0);
+  await expect(page.locator("#read-start")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Start read" })).toHaveCount(0);
+  const flash = page.getByRole("tab", { name: "Flash", exact: true });
+  await expect(flash).toHaveAttribute("aria-selected", "true");
+  await flash.press("ArrowRight");
+  const erase = page.getByRole("tab", { name: "Erase", exact: true });
+  await expect(erase).toBeFocused();
+  await erase.press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "Authorize" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Read auth" })).toBeEnabled();
+
+  await flash.click();
+  await selectChip("RTL8711DAF");
+  await read.click();
+  await expect(page.getByRole("button", { name: "Start read" })).toBeEnabled();
+  expect(state.jobs).toBe(0);
+});
+
+test("restoring a GD32H77X workspace skips a stale read tab", async ({
+  page,
+}) => {
+  const state = await openWorkflow(page, "/flash", "zh-CN", "dark", {
+    selectedChipId: "gd32h77x",
+    activeTab: "read",
+  });
+  await expect(
+    page.getByRole("tab", { name: "读取", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("tab", { name: "烧录", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#read-start")).toHaveCount(0);
+  expect(state.jobs).toBe(0);
+});
+
 test("T1 uses a 2 MiB read range and preserves the device-data tail when erasing", async ({
   page,
 }) => {
