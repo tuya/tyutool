@@ -79,10 +79,10 @@ tyutool list-ports   # 列出检测到的串口</pre>
         当单次会话日志超过 10 MB 时，会滚动到 <code>tyutool-&lt;ts&gt;-1.log</code>、<code>-2.log</code>……；<code>&lt;ts&gt;</code> 是本次会话的时间戳，<code>N</code> 是滚动序号。每次启动 tyutool 时还会修剪旧的会话文件。
       </div>
 
-      <p><strong>端口选择</strong>（带 <code>-p/--port</code> 的命令）：省略 <code>-p</code> 时，若只有<strong>一个</strong>可用端口，会自动使用它；若存在<strong>多个</strong>端口，在交互式终端上会提示你选择一个，而在非交互环境（CI、管道）下命令会报错并要求你显式传 <code>-p</code>。</p>
+      <p>省略 <code>-p</code> 时，杰理设备查询使用 USB 直连。对于自动选择串口的命令，只有一个端口时会直接使用。多个端口时，交互式终端会提示选择，脚本需要显式指定端口。</p>
 
       <h2 id="subcommands">4. 子命令</h2>
-      <p>下列 11 个子命令按逻辑顺序给出。每个子命令含：用法行（<code>&lt;pre&gt;</code>）、参数表（<code>&lt;table&gt;</code>）、示例（<code>&lt;pre&gt;</code>）。参数与默认值与 <code>docs/cli.md</code> 完全一致。</p>
+      <p>命令参数和默认值详见 <code>docs/cli.md</code>。</p>
 
       <h3 id="cmd-write"><code>write</code> — 烧录固件到设备</h3>
       <pre>tyutool write -d &lt;DEVICE&gt; -f &lt;FILE&gt; [-p &lt;PORT&gt;] [-b &lt;BAUD&gt;] [-s &lt;START&gt;] [--end &lt;END&gt;]</pre>
@@ -148,6 +148,13 @@ tyutool list-ports   # 列出检测到的串口</pre>
       </table>
       <p>默认输出为制表符分隔的列：<code>path</code>、<code>vid:pid</code>、<code>usb_interface</code>、<code>port_role</code>、<code>display_name</code>。</p>
       <p>加 <code>--json</code> 时，每个条目包含 <code>path</code>、<code>name</code>、<code>usbVid</code>、<code>usbPid</code>、<code>usbSerial</code>、<code>usbInterface</code>、<code>portRole</code>（未知字段为 <code>null</code>）。</p>
+
+      <hr>
+
+      <h3 id="cmd-probe"><code>probe</code> / <code>info</code> — 查询杰理设备信息</h3>
+      <pre>tyutool probe
+tyutool info -d jieli-wl83 -p COM9 -b 921600</pre>
+      <p>仅支持 WL82 和 WL83，<code>-d</code> 默认为 <code>jieli</code>。Windows 和 Linux 下省略 <code>-p</code> 或指定 <code>-p auto</code> 时，最多搜索 USB 设备 60 秒。应用模式和 UBOOT 模式返回设备名称、USB 节点及状态。使用串口时，让设备进入下载模式并指定端口，默认波特率为 921600。macOS 请使用串口。Flash UUID 仅在设备支持时可读，与涂鸦授权 UUID 用途不同。</p>
 
       <hr>
 
@@ -254,6 +261,8 @@ tyutool completions powershell | Out-String | Invoke-Expression</pre>
           <tr><td><code>t3</code></td><td>T3</td><td>921600</td></tr>
           <tr><td><code>t1</code></td><td>T1</td><td>921600</td></tr>
           <tr><td><code>t5ai</code>（别名：<code>t5</code>）</td><td>T5AI</td><td>921600</td></tr>
+          <tr><td><code>jieli-wl82</code></td><td>JieLi WL82</td><td>921600 (UART)</td></tr>
+          <tr><td><code>jieli-wl83</code></td><td>JieLi WL83</td><td>921600 (UART)</td></tr>
           <tr><td><code>ln882h</code></td><td>LN882H</td><td>115200</td></tr>
           <tr><td><code>esp32</code></td><td>ESP32</td><td>460800</td></tr>
           <tr><td><code>esp32c3</code></td><td>ESP32-C3</td><td>460800</td></tr>

@@ -61,6 +61,8 @@
         When you start an operation and the port is not yet connected, tyutool <strong>auto-connects</strong> the selected port; when the operation finishes it <strong>auto-releases</strong> the port, so other apps (or the Serial Debug page) can take it over.
       </div>
 
+      <p>On Flash, Erase or Read, select JieLi WL82 or WL83 and click <strong>Device info</strong> on the left of the connection bar. USB Auto shows the device label, mode and node. For UART, enter download mode and select the port and baud rate. The dialog shows the Flash UUID when available and leaves your chip selection unchanged. Use <strong>Read Auth</strong> for the authorization UUID.</p>
+
       <h2 id="chip">3. Select the chip</h2>
       <p>The chip model determines three things: the <strong>protocol</strong>, the <strong>default baud rate</strong>, and the <strong>addressable flash capacity</strong>. The table below is the full list of chips tyutool supports (values come from <code>chip-manifests.ts</code> and are authoritative):</p>
       <table>
@@ -77,6 +79,8 @@
           <tr><td><code>t2</code></td><td><code>921600</code></td><td><code>115200</code></td><td>2 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
           <tr><td><code>bk7231n</code></td><td><code>921600</code></td><td><code>115200</code></td><td>2 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
           <tr><td><code>ln882h</code></td><td><code>115200</code></td><td><code>115200</code></td><td>2 MiB</td><td><code>fullChip</code></td></tr>
+          <tr><td><code>jieli-wl82</code></td><td><code>921600</code> (UART)</td><td><code>115200</code></td><td>8 MiB</td><td><code>fullChip</code></td></tr>
+          <tr><td><code>jieli-wl83</code></td><td><code>921600</code> (UART)</td><td><code>115200</code></td><td>8 MiB</td><td><code>fullChip</code></td></tr>
           <tr><td><code>other</code> (auth-only)</td><td>—</td><td><code>115200</code></td><td>—</td><td>none (no flash plugin)</td></tr>
         </tbody>
       </table>

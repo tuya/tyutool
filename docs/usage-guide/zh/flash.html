@@ -61,6 +61,8 @@
         启动一项操作时，如果串口尚未连接，tyutool 会<strong>自动连接</strong>所选串口；操作完成后会<strong>自动释放</strong>该端口，便于其他程序（或串口调试页）接管。
       </div>
 
+      <p>在烧录、擦除或读取页选中杰理 WL82 或 WL83 后，点击连接栏左侧的<strong>设备信息</strong>。选择 USB 自动连接时，可查看设备名称、模式和设备节点。使用串口时，先让设备进入串口下载模式，再选择端口和波特率。设备返回 Flash UUID 时，窗口会显示该标识。查询不会切换芯片型号。要查看授权 UUID，请使用<strong>读取授权</strong>。</p>
+
       <h2 id="chip">3. 选择芯片</h2>
       <p>芯片型号决定三件事：<strong>通信协议</strong>、<strong>默认波特率</strong>、<strong>可寻址的 flash 容量</strong>。下表是 tyutool 支持的全部芯片清单（值来自 <code>chip-manifests.ts</code>，为权威来源）：</p>
       <table>
@@ -77,6 +79,8 @@
           <tr><td><code>t2</code></td><td><code>921600</code></td><td><code>115200</code></td><td>2 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
           <tr><td><code>bk7231n</code></td><td><code>921600</code></td><td><code>115200</code></td><td>2 MiB</td><td><code>authInfo</code>, <code>fullChipNoRf</code></td></tr>
           <tr><td><code>ln882h</code></td><td><code>115200</code></td><td><code>115200</code></td><td>2 MiB</td><td><code>fullChip</code></td></tr>
+          <tr><td><code>jieli-wl82</code></td><td><code>921600</code> (UART)</td><td><code>115200</code></td><td>8 MiB</td><td><code>fullChip</code></td></tr>
+          <tr><td><code>jieli-wl83</code></td><td><code>921600</code> (UART)</td><td><code>115200</code></td><td>8 MiB</td><td><code>fullChip</code></td></tr>
           <tr><td><code>other</code>（仅授权）</td><td>—</td><td><code>115200</code></td><td>—</td><td>无（无 flash 插件）</td></tr>
         </tbody>
       </table>

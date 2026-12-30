@@ -18,7 +18,8 @@ use super::crypto::{
 };
 use super::firmware::JieliChip;
 use super::{
-    build_jieli_cdb, crc16_ccitt, parse_hex_u32, SC_PROBE_CHIP, SC_PROBE_FLASH_ID, SC_RESET,
+    build_jieli_cdb, crc16_ccitt, parse_hex_u32, JieliDeviceInfo, JieliDeviceMode, SC_PROBE_CHIP,
+    SC_PROBE_FLASH_ID, SC_RESET,
 };
 use crate::error::FlashError;
 use crate::flash_event::{FlashEvent, FlashMilestone, FlashPhase};
@@ -1584,31 +1585,26 @@ pub fn run_scsi_reset(delay_ms: u32) -> Result<(), FlashError> {
 
 /// Query JieLi chip model and Flash UUID over native USB SCSI.
 pub fn run_scsi_probe() -> Result<String, FlashError> {
+    probe_usb(Duration::from_secs(60)).map(|info| info.cli_text())
+}
+
+pub(super) fn probe_usb(wait: Duration) -> Result<JieliDeviceInfo, FlashError> {
     let cancel = AtomicBool::new(false);
-    let mut transport = JlScsiTransport::open_probe_only(Duration::from_secs(60), &cancel)?;
+    let mut transport = JlScsiTransport::open_probe_only(wait, &cancel)?;
 
-    if transport.product.contains("UDISK") || transport.product.contains("Application Mode") {
-        let mut out = format!("[*] Chip Model: {}\n", transport.product);
-        out.push_str(&format!("[*] USB Device Node: {}\n", transport.node_path));
-        let chip_hint = if transport.product.to_uppercase().contains("83")
-            || transport.product.to_uppercase().contains("792")
-        {
-            "wl83"
-        } else {
-            "wl82"
-        };
-        out.push_str(&format!(
-            "[*] Status: Ready for zero-boot USB flashing ('tyutool write -d {} -f <firmware.bin>')\n",
-            chip_hint
-        ));
-        return Ok(out);
-    }
-
-    if transport.is_uboot {
-        let mut out = format!("[*] Chip Model: {}\n", transport.product);
-        out.push_str(&format!("[*] USB Device Node: {}\n", transport.node_path));
-        out.push_str("[*] Status: Ready for flashing (In JieLi UBOOT Download Mode)\n");
-        return Ok(out);
+    let application =
+        transport.product.contains("UDISK") || transport.product.contains("Application Mode");
+    if application || transport.is_uboot {
+        return Ok(JieliDeviceInfo {
+            mode: if application {
+                JieliDeviceMode::UsbApplication
+            } else {
+                JieliDeviceMode::UsbBootloader
+            },
+            chip_model: transport.product,
+            usb_node: Some(transport.node_path),
+            flash_uuid: None,
+        });
     }
 
     if transport.is_ram_loader && matches!(transport.loader_crypto, JlLoaderCrypto::None) {
@@ -1641,29 +1637,26 @@ pub fn run_scsi_probe() -> Result<String, FlashError> {
     // Query Flash UUID (0x84)
     let cdb_uuid = build_jieli_cdb(SC_PROBE_FLASH_ID, 0, 16, 0);
     let mut uuid_buf = [0u8; 16];
-    let flash_uuid = if transport
+    let flash_uuid = transport
         .send_cmd(
             &cdb_uuid,
             None,
             Some(&mut uuid_buf),
             Duration::from_millis(1000),
         )
-        .is_ok()
-    {
-        uuid_buf
-            .iter()
-            .map(|b| format!("{:02X}", b))
-            .collect::<String>()
-    } else {
-        "".to_string()
-    };
+        .ok()
+        .map(|_| format!("{:032X}", u128::from_be_bytes(uuid_buf)));
 
-    let mut out = format!("[*] Chip Model: {}\n", chip_name);
-    if !flash_uuid.is_empty() {
-        out.push_str(&format!("[*] Flash UUID: {}\n", flash_uuid));
-    }
-
-    Ok(out)
+    Ok(JieliDeviceInfo {
+        mode: if transport.is_ram_loader {
+            JieliDeviceMode::UsbRamLoader
+        } else {
+            JieliDeviceMode::Usb
+        },
+        chip_model: chip_name,
+        usb_node: Some(transport.node_path),
+        flash_uuid,
+    })
 }
 
 /// Fast non-destructive check for a connected JieLi USB Mass Storage (SCSI BOT)

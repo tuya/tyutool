@@ -5,10 +5,13 @@
 
 pub mod crypto;
 pub mod firmware;
+mod probe;
 pub mod scsi;
 pub mod serial;
 
 use std::sync::atomic::AtomicBool;
+
+pub use probe::{query_device_info, JieliDeviceInfo, JieliDeviceMode};
 
 use crate::error::FlashError;
 use crate::flash_event::FlashEvent;

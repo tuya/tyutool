@@ -276,6 +276,18 @@ async fn probe_chip_cmd(port: Option<String>) -> Result<tyutool_core::ChipProbeR
 }
 
 #[tauri::command]
+async fn jieli_device_info_cmd(
+    port: String,
+    baud: u32,
+) -> Result<tyutool_core::plugins::jieli::JieliDeviceInfo, &'static str> {
+    tauri::async_runtime::spawn_blocking(move || {
+        tyutool_core::plugins::jieli::query_device_info(&port, baud)
+    })
+    .await
+    .map_err(|_| "queryFailed")?
+}
+
+#[tauri::command]
 async fn check_port_available_cmd(port: String) -> tyutool_core::PortCheckResult {
     match tauri::async_runtime::spawn_blocking(move || tyutool_core::check_port_available(&port))
         .await
@@ -736,6 +748,7 @@ pub fn run() {
             serial_debug::serial_debug_device_reset_cmd,
             inspect_firmware,
             probe_chip_cmd,
+            jieli_device_info_cmd,
             check_port_available_cmd,
             check_file_exists,
             updater::fetch_url,

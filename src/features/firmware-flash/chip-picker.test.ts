@@ -2,11 +2,13 @@
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { isTauriMock, probeChipMock, tauriInvokeMock } = vi.hoisted(() => ({
-  isTauriMock: vi.fn(() => false),
-  probeChipMock: vi.fn(),
-  tauriInvokeMock: vi.fn(),
-}));
+const { isTauriMock, probeChipMock, deviceInfoMock, tauriInvokeMock } =
+  vi.hoisted(() => ({
+    isTauriMock: vi.fn(() => false),
+    probeChipMock: vi.fn(),
+    deviceInfoMock: vi.fn(),
+    tauriInvokeMock: vi.fn(),
+  }));
 
 vi.mock("@/runtime", () => ({
   isTauriRuntime: () => isTauriMock(),
@@ -15,6 +17,7 @@ vi.mock("@/runtime", () => ({
 vi.mock("@/transport/ws-transport", () => ({
   wsTransport: {
     probeChip: probeChipMock,
+    jieliDeviceInfo: deviceInfoMock,
   },
 }));
 
@@ -32,6 +35,7 @@ import {
   loadRecentChips,
   normalizeSearchToken,
   probeChipTarget,
+  queryJieliDeviceInfo,
   RECENT_CHIPS_STORAGE_KEY,
   recordRecentChip,
   usbChipCandidates,
@@ -70,6 +74,7 @@ describe("chip-picker helpers", () => {
     localStorage.clear();
     isTauriMock.mockReturnValue(false);
     probeChipMock.mockReset();
+    deviceInfoMock.mockReset();
     tauriInvokeMock.mockReset();
   });
 
@@ -299,6 +304,72 @@ describe("chip-picker helpers", () => {
     finish({ status: "detected", chipId: "t3", candidates: [] });
     expect((await pending).status).toBe("notFound");
     expect(pm.currentOwner("COM4")).toBe("serial-debug");
+  });
+
+  it("uses the selected UART and never guesses USB for a missing target", async () => {
+    const pm = usePortManagerStore();
+    await expect(queryJieliDeviceInfo(" ", 921600)).rejects.toThrow(
+      "portUnavailable",
+    );
+    expect(deviceInfoMock).not.toHaveBeenCalled();
+    isTauriMock.mockReturnValue(true);
+    const info = { mode: "uart", chipModel: "WL83" };
+    tauriInvokeMock.mockResolvedValue(info);
+    await expect(queryJieliDeviceInfo("COM9", 460800)).resolves.toEqual(info);
+    expect(tauriInvokeMock).toHaveBeenCalledWith("jieli_device_info_cmd", {
+      port: "COM9",
+      baud: 460800,
+    });
+    expect(pm.currentOwner("COM9")).toBeNull();
+  });
+
+  it("keeps USB exclusive through errors and does not preempt another owner", async () => {
+    const pm = usePortManagerStore();
+    let fail!: (error: Error) => void;
+    deviceInfoMock.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+    );
+    const pending = queryJieliDeviceInfo("auto", 921600);
+    expect((await probeChipTarget("auto")).status).toBe("portBusy");
+    await expect(queryJieliDeviceInfo("auto", 921600)).rejects.toThrow(
+      "portUnavailable",
+    );
+    expect(deviceInfoMock).toHaveBeenCalledTimes(1);
+    expect(probeChipMock).not.toHaveBeenCalled();
+    fail(new Error("usbFailed"));
+    await expect(pending).rejects.toThrow("usbFailed");
+    expect(pm.currentOwner("auto")).toBeNull();
+    const onReleaseRequest = vi.fn(async () => true);
+    await pm.acquire({
+      id: "serial-debug",
+      port: "COM9",
+      onReleaseRequest,
+      onReleased: () => {},
+    });
+    await expect(queryJieliDeviceInfo("COM9", 460800)).rejects.toThrow(
+      "portUnavailable",
+    );
+    expect(onReleaseRequest).not.toHaveBeenCalled();
+    expect(pm.currentOwner("COM9")).toBe("serial-debug");
+  });
+
+  it("discards a late device id after UART unplug", async () => {
+    const pm = usePortManagerStore();
+    let finish!: (info: unknown) => void;
+    deviceInfoMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const pending = queryJieliDeviceInfo("COM9", 460800);
+    await vi.waitFor(() =>
+      expect(deviceInfoMock).toHaveBeenCalledWith("COM9", 460800),
+    );
+    pm.notifyUnplugged("COM9");
+    finish({ mode: "uart", chipModel: "WL82", flashUuid: "old" });
+    await expect(pending).rejects.toThrow("portUnavailable");
   });
 
   it("dispatches explicit Detect probe to wsTransport on web and invoke on Tauri", async () => {
