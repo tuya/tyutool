@@ -753,7 +753,7 @@ export const useFlashStore = defineStore("flash", () => {
     const filesToUpload =
       kind === "flash"
         ? operationSegments.value.map((s) => s.firmwareFile)
-        : [firmwareFile.value];
+        : [];
 
     // For read mode in web, the server saves to a temp path and returns file_content
     if (kind === "read") {
@@ -761,15 +761,14 @@ export const useFlashStore = defineStore("flash", () => {
     }
 
     await wsTransport.runJob(job, filesToUpload, (ev: WsProgressEvent) => {
-      handleFlashProgressPayload(ev.payload);
-
-      // If server sent a file_content message (read mode), trigger browser download
+      // Initiate the download before showing a successful read result.
       if (ev.fileContent) {
         triggerBrowserDownload(
           ev.fileContent.content,
           readFileName.value || ev.fileContent.name,
         );
       }
+      handleFlashProgressPayload(ev.payload);
     });
   }
 
@@ -1089,7 +1088,11 @@ export const useFlashStore = defineStore("flash", () => {
           end: formatAddrHex(readEndAddr.value),
         }),
       );
-      appendLog(t("flash.log.readSave", { path: readFilePath.value }));
+      appendLog(
+        isTauriRuntime()
+          ? t("flash.log.readSave", { path: readFilePath.value })
+          : t("flash.log.browserReadNoDir"),
+      );
       appendLog(t("flash.log.readPrep"));
     } else if (kind === "authorize") {
       const hasCredentials = !!authorizeUuid.value.trim();

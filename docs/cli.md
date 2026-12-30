@@ -300,7 +300,7 @@ free to reclaim them. Earlier versions wrote the CLI's logs to `{data dir}/tyuto
 which on Windows meant the roaming profile carried this machine's diagnostics between
 machines; old files are left where they are, and `logs --dir` still reads them.
 
-Files are named `tyutool-<YYYYMMDD-HHMMSS>.log`, one per run. A session file is capped at 10 MB and rolls over to `tyutool-<timestamp>-1.log`, `-2.log`, … beyond that. At startup the oldest files are pruned until the directory holds at most 100 files and 100 MB in total (at least one file is always kept). Attach the file for the run that failed when filing a bug report — [`logs export`](#logs--inspect-the-session-log-files) packages them for you, and [`logs list`](#logs--inspect-the-session-log-files) tells you which file belongs to which run.
+Files are named `tyutool-<YYYYMMDD-HHMMSS>.log`, one per run. If sessions start in the same second, later sessions add `-s2`, `-s3`, and so on before the extension. A session file is capped at 10 MB and rolls over to `tyutool-<timestamp>-1.log`, `-2.log`, … beyond that. At startup the oldest files are pruned until the directory holds at most 100 files and 100 MB in total (at least one file is always kept). Attach the file for the run that failed when filing a bug report — [`logs export`](#logs--inspect-the-session-log-files) packages them for you, and [`logs list`](#logs--inspect-the-session-log-files) tells you which file belongs to which run.
 
 ## Commands
 
@@ -540,7 +540,7 @@ These are **monitor** defaults and deliberately differ from the flash defaults u
 `-l` **requires a path.** `tyutool monitor -l` on its own is a usage error (`a value is required for '--log <LOG>' but none was supplied`); there is no "log to a default filename" mode. With a path:
 
 - the file is created if missing and **appended** to if it already exists — nothing is ever truncated, so repeated sessions accumulate in one file;
-- every chunk received is written and flushed immediately, so the file stays current even if the process is killed;
+- each received chunk is written and flushed immediately. If a write or flush fails, the monitor reports the path and error once on stderr, stops recording, and keeps streaming to stdout. It exits with a nonzero status to indicate an incomplete recording.
 - the bytes are **exactly** what the device sent: no timestamps, no line-ending translation, no ANSI-escape stripping, and the `--- Monitor … ---` banners are not included;
 - if the file cannot be opened, the command fails *before* the port is opened, with `cannot open log file '<path>': <reason>`.
 

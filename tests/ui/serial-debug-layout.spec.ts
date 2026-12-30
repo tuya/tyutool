@@ -157,6 +157,22 @@ test.describe("UI-06 batch workflow", () => {
     }
   });
 
+  test("Web explains why device actions are unavailable even with a port", async ({
+    page,
+  }) => {
+    await openBatch(page);
+    await page.evaluate(async () => {
+      const url = "/src/stores/batch-flash-auth.ts";
+      (await import(url)).useBatchFlashAuthStore().addPorts(["MOCK_PORT_1"]);
+    });
+    const read = page.getByRole("button", { name: "Read All", exact: true });
+    await expect(read).toBeDisabled();
+    await expect(read).toHaveAttribute("title", "Desktop app only");
+    await expect(
+      page.getByText(/Use the desktop app to select files/),
+    ).toBeVisible();
+  });
+
   test("missing firmware blocks the configured flash mode instead of silently authorizing only", async ({
     page,
   }) => {
@@ -165,19 +181,25 @@ test.describe("UI-06 batch workflow", () => {
       const { useBatchFlashAuthStore } = await import(
         /* @vite-ignore */ "/src/stores/" + "batch-flash-auth.ts"
       );
-      const store = useBatchFlashAuthStore();
-      store.chipId = "esp32";
-      store.flashFirmware = true;
-      store.addPorts(["MOCK_PORT_1"]);
-      store.authConfig.excelPath = "synthetic.xlsx";
-      await Promise.resolve();
-      store.excelStats = {
+      const stats = {
         total: 1,
         used: 0,
         inProgress: 0,
         remaining: 1,
         invalid: 0,
       };
+      Object.assign(window, {
+        __TAURI_INTERNALS__: {
+          transformCallback: () => 1,
+          invoke: async (cmd: string) =>
+            cmd === "validate_excel_cmd" ? stats : null,
+        },
+      });
+      const store = useBatchFlashAuthStore();
+      store.chipId = "esp32";
+      store.flashFirmware = true;
+      store.addPorts(["MOCK_PORT_1"]);
+      store.authConfig.excelPath = "synthetic.xlsx";
     });
     const start = page.getByRole("button", { name: "Start All", exact: true });
     await expect(start).toBeDisabled();

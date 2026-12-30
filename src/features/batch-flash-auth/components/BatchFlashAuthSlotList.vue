@@ -17,10 +17,7 @@ const allPortsFiltered = computed(
       .length === 0,
 );
 function retryReason(port: string): string | null {
-  if (store.archiveStatus === "archiving")
-    return t("batchFlashAuth.toolbar.archiveInProgress");
-  if (store.configurationDisabledReason)
-    return t(store.configurationDisabledReason);
+  if (store.retryPortDisabledReason) return t(store.retryPortDisabledReason);
   const owner = portManager.currentOwner(port);
   return owner && owner !== "batch-auth"
     ? t("batchFlashAuth.errors.port.busyReason", { owner })
@@ -87,7 +84,9 @@ async function onRead(port: string) {
           :key="s.port"
           :portSlot="s"
           :rowIndex="index"
-          :canRead="store.commandPrefixValid"
+          :read-disabled-reason="
+            store.readDisabledReason ? t(store.readDisabledReason) : null
+          "
           :retry-disabled-reason="retryReason(s.port)"
           class="border-b border-[var(--ty-border)] last:border-b-0"
           @cancel="onCancel"

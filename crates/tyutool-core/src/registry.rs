@@ -192,8 +192,9 @@ where
         crate::authorize::run_authorize(job, cancel, &progress)
     } else {
         let chip = job.normalized_chip_id();
-        let plugin = registry.get(&chip)?;
-        plugin.run(job, cancel, &progress)
+        registry
+            .get(&chip)
+            .and_then(|plugin| plugin.run(job, cancel, &progress))
     };
 
     let elapsed_secs = start.elapsed().as_secs_f64();
@@ -388,8 +389,17 @@ mod tests {
             confirm_overwrite: None,
         };
         let cancel = AtomicBool::new(false);
-        let res = run_job(&job, &cancel, |_| {});
+        let done = std::sync::atomic::AtomicUsize::new(0);
+        let res = run_job(&job, &cancel, |event| {
+            if let FlashEvent::Done {
+                result: FlashResult::Err { .. },
+            } = event
+            {
+                done.fetch_add(1, Ordering::Relaxed);
+            }
+        });
         assert!(res.is_err());
+        assert_eq!(done.load(Ordering::Relaxed), 1);
     }
 
     #[test]

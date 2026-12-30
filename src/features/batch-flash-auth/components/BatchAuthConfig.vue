@@ -102,7 +102,7 @@ async function browseExcel() {
           <button
             type="button"
             class="ops-browse-btn inline-flex h-[2.125rem] shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-medium whitespace-nowrap"
-            :disabled="store.isBusy"
+            :disabled="store.isBusy || !isTauriRuntime()"
             @click="browseExcel"
           >
             <FontAwesomeIcon

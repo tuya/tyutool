@@ -80,6 +80,40 @@ it("leaves the original free workspace independent across a rapid switch and del
   expect(s.sendInput).toBe("");
   expect((await loadLibrary()).projects[0].serial.port).toBe("COM9");
 });
+it("restores project SWD options without exporting host-specific settings", async () => {
+  const store = useProjectsStore(),
+    f = useFlashStore();
+  await store.initialize();
+  f.flashBackend = "swd";
+  f.swdFrequency = 5_000_000;
+  f.swdPython = "/private/python";
+  f.swdPack = "/private/pack";
+  f.swdProbeId = "probe-A";
+  await store.create("A", "");
+  const a = store.current!.id;
+  await store.create("B", "");
+  f.flashBackend = "dfu";
+  f.swdProbeId = "probe-B";
+  f.swdFrequency = 1_000_000;
+  await store.select(a);
+  expect(f.flashBackend).toBe("swd");
+  expect(f.swdProbeId).toBe("probe-A");
+  expect(f.swdFrequency).toBe(5_000_000);
+  expect(f.swdPython).toBe("/private/python");
+  const raw = exportProject(store.current!);
+  expect(raw).not.toMatch(/private|probe-A/);
+  const portable = JSON.parse(raw);
+  portable.flash.swdSettings.python = "/other/python";
+  portable.flash.swdSettings.probeId = "probe-B";
+  expect(importProject(JSON.stringify(portable)).flash.swdSettings).toEqual({
+    backend: "swd",
+    frequency: 5_000_000,
+    python: "",
+    pack: "",
+    probeId: "auto",
+  });
+});
+
 it("blocks busy devices and refuses to switch on persistence errors", async () => {
   const store = useProjectsStore(),
     f = useFlashStore(),

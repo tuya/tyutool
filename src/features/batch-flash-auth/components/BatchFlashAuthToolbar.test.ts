@@ -5,6 +5,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { i18n } from "@/i18n";
 import { useBatchFlashAuthStore } from "@/stores/batch-flash-auth";
 
+const desktop = vi.hoisted(() => vi.fn(() => true));
+vi.mock("@/runtime", () => ({
+  isTauriRuntime: desktop,
+  getRuntime: () => (desktop() ? "tauri" : "web"),
+}));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async () => ({
+    total: 1,
+    used: 0,
+    inProgress: 0,
+    remaining: 1,
+    invalid: 0,
+  })),
+}));
 vi.mock("./BatchFlashAuthPortFilterModal.vue", () => ({
   default: defineComponent({ setup: () => () => null }),
 }));
@@ -49,6 +63,28 @@ describe("BatchFlashAuthToolbar operation summary", () => {
     i18n.global.locale.value = initialLocale;
   });
 
+  it("disables desktop actions with a visible explanation in Web", () => {
+    desktop.mockReturnValue(false);
+    const store = useBatchFlashAuthStore();
+    store.addPorts(["COM3"]);
+    app = createApp(BatchFlashAuthToolbar).use(pinia).use(i18n);
+    app.component(
+      "FontAwesomeIcon",
+      defineComponent({ setup: () => () => h("i") }),
+    );
+    app.mount(host);
+    expect(store.canReadAll).toBe(false);
+    expect(host.textContent).toContain(
+      i18n.global.t("batchFlashAuth.toolbar.desktopHint"),
+    );
+    expect(
+      host.querySelector<HTMLButtonElement>(
+        "button[title='" + i18n.global.t("settings.desktopOnly") + "']",
+      )?.disabled,
+    ).toBe(true);
+    desktop.mockReturnValue(true);
+  });
+
   it.each(["en", "zh-CN"] as const)(
     "shows configured mode and visible firmware prerequisite in %s",
     async (locale) => {
@@ -56,7 +92,7 @@ describe("BatchFlashAuthToolbar operation summary", () => {
       const store = useBatchFlashAuthStore();
       store.addPorts(["COM3"]);
       store.authConfig.excelPath = "/auth.xlsx";
-      await nextTick();
+      await vi.waitFor(() => expect(store.excelLoading).toBe(false));
       store.excelStats = {
         total: 1,
         used: 0,

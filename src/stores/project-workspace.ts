@@ -52,6 +52,7 @@ export function projectSettings(data: Workspace, root = "") {
     selectedSerialPort: data.flash.selectedSerialPort,
     selectedBaudRate: data.flash.selectedBaudRate,
     authBaudRate: data.flash.authBaudRate,
+    swdSettings: data.flash.swdSettings && { ...data.flash.swdSettings },
     selectedChipId: data.flash.selectedChipId,
     flashSegments: data.flash.flashSegments.map((s) => ({
       ...s,
@@ -93,8 +94,18 @@ export function restoreProject(project: Project): Workspace {
   };
 }
 
-// A portable profile carries only relative names. The user must explicitly
-// choose a local folder before any of those names can be inspected.
+// Python, device packs and probe serial numbers belong to the local machine.
+function portableSwd(settings: FlashWorkspaceSerialized["swdSettings"]) {
+  if (!settings) return undefined;
+  return {
+    backend: settings.backend,
+    frequency: settings.frequency,
+    python: "",
+    pack: "",
+    probeId: "auto",
+  };
+}
+
 export function exportProject(p: Project) {
   return JSON.stringify(
     {
@@ -103,6 +114,7 @@ export function exportProject(p: Project) {
       note: p.note,
       flash: {
         ...p.flash,
+        swdSettings: portableSwd(p.flash.swdSettings),
         readDir: "",
         readFileName: "",
         readFileNameModified: false,
@@ -137,6 +149,7 @@ function parseProject(value: unknown, portable = false): Project {
   });
   if (!flash || !serial) throw Error("invalid workspace");
   if (portable) {
+    flash.swdSettings = portableSwd(flash.swdSettings);
     flash.readDir = "";
     flash.readFileName = "tyutool_read_" + flash.selectedChipId + ".bin";
     flash.readFileNameModified = false;

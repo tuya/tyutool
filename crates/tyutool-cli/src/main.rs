@@ -473,30 +473,45 @@ impl SessionLogWriter {
     }
 
     fn open(dir: &std::path::Path, stem: &str) -> std::io::Result<Self> {
-        let path = Self::path_for(dir, stem, 0);
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)?;
-        let size = file.metadata().map(|m| m.len()).unwrap_or(0);
-        Ok(Self {
-            dir: dir.to_path_buf(),
-            stem: stem.to_string(),
-            index: 0,
-            file,
-            size,
-        })
+        // Atomic creation also handles concurrent starts. Keep the session
+        // suffix distinct from the numeric rollover suffix.
+        let mut candidate = stem.to_owned();
+        let mut session = 1_u64;
+        loop {
+            match std::fs::File::create_new(Self::path_for(dir, &candidate, 0)) {
+                Ok(file) => {
+                    return Ok(Self {
+                        dir: dir.to_path_buf(),
+                        stem: candidate,
+                        index: 0,
+                        file,
+                        size: 0,
+                    })
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    session += 1;
+                    candidate = format!("{stem}-s{session}");
+                }
+                Err(e) => return Err(e),
+            }
+        }
     }
 
     fn roll(&mut self) -> std::io::Result<()> {
-        self.index += 1;
-        let path = Self::path_for(&self.dir, &self.stem, self.index);
-        self.file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)?;
-        self.size = self.file.metadata().map(|m| m.len()).unwrap_or(0);
-        Ok(())
+        loop {
+            self.index += 1;
+            let path = Self::path_for(&self.dir, &self.stem, self.index);
+            match std::fs::File::create_new(path) {
+                Ok(file) => {
+                    self.file = file;
+                    self.size = 0;
+                    return Ok(());
+                }
+                // A previous run's base may have been pruned before a roll.
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
     }
 }
 
@@ -621,8 +636,8 @@ fn init_logging(verbose: bool) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let log_dir = default_log_dir();
     std::fs::create_dir_all(&log_dir)?;
     let stem = format!("tyutool-{}", chrono::Local::now().format("%Y%m%d-%H%M%S"));
-    let log_path = log_dir.join(format!("{stem}.log"));
     let session_writer = SessionLogWriter::open(&log_dir, &stem)?;
+    let log_path = SessionLogWriter::path_for(&log_dir, &session_writer.stem, 0);
 
     let fmt = |out: fern::FormatCallback<'_>,
                message: &std::fmt::Arguments<'_>,
@@ -1786,6 +1801,31 @@ mod prune_tests {
         touch(dir.path(), "tyutool.log", 1024);
         tyutool_core::prune_log_files(dir.path(), &LOG_RETENTION);
         assert!(dir.path().join("tyutool.log").exists());
+    }
+
+    #[test]
+    fn same_second_sessions_and_their_rolls_stay_separate() -> std::io::Result<()> {
+        use std::io::Write;
+        let dir = tempfile::tempdir()?;
+        let stem = "tyutool-20240101-000000";
+        let mut first = SessionLogWriter::open(dir.path(), stem)?;
+        let mut second = SessionLogWriter::open(dir.path(), stem)?;
+        assert_ne!(first.stem, second.stem);
+        for (writer, byte) in [(&mut first, b'a'), (&mut second, b'b')] {
+            writer.write_all(&[byte])?;
+            writer.roll()?;
+            writer.write_all(&[byte])?;
+        }
+        assert_eq!(tyutool_core::collect_log_files(dir.path()).len(), 4);
+        for (writer, byte) in [(&first, b'a'), (&second, b'b')] {
+            for index in 0..=1 {
+                assert_eq!(
+                    std::fs::read(SessionLogWriter::path_for(dir.path(), &writer.stem, index))?,
+                    [byte]
+                );
+            }
+        }
+        Ok(())
     }
 
     #[test]

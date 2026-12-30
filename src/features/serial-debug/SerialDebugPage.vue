@@ -2,7 +2,6 @@
 defineOptions({ name: "SerialDebugPage" });
 import { useProjectsStore } from "@/stores/projects";
 import { useSerialDebugStore } from "@/stores/serial-debug";
-import { useSerialAutoSave } from "./useSerialAutoSave";
 import SerialDebugConnectionBar from "./components/SerialDebugConnectionBar.vue";
 import SerialDebugLogView from "./components/SerialDebugLogView.vue";
 import SerialDebugSendBar from "./components/SerialDebugSendBar.vue";
@@ -52,8 +51,6 @@ watch(
   },
   { immediate: true },
 );
-
-useSerialAutoSave(s);
 </script>
 
 <template>

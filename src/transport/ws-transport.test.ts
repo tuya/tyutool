@@ -426,6 +426,20 @@ describe("serialDebugDeviceReset", () => {
 });
 
 describe("listPorts", () => {
+  it("reports enumeration failure separately from a successful empty scan", async () => {
+    const t = new WsTransport();
+    const p = t.listPorts();
+    const ws = latest();
+    ws.open();
+    await flush();
+    ws.recv({ type: "ports_error", message: "scan unavailable" });
+    expect(ws.listenerCount).toBe(0);
+    await expect(p).rejects.toThrow("scan unavailable");
+    const retry = t.listPorts();
+    await flush();
+    ws.recv({ type: "ports", ports: [] });
+    expect(await retry).toEqual([]);
+  });
   it("sends list_ports and normalizes string entries to {path}", async () => {
     const t = new WsTransport();
     const p = t.listPorts();
@@ -530,6 +544,86 @@ function makeJob(mode: FlashJobPayload["mode"]): FlashJobPayload {
 }
 
 describe("runJob", () => {
+  it.each(["close", "error", "send"])(
+    "settles and removes job listeners on %s",
+    async (reason) => {
+      const t = new WsTransport();
+      const p = t.runJob(makeJob("erase"), [], () => {});
+      const rejected = expect(p).rejects.toThrow();
+      const ws = latest();
+      if (reason === "send") ws.sendFailure = new Error("send failed");
+      ws.open();
+      await flush();
+      if (reason === "close") ws.fireClose();
+      if (reason === "error") ws.error();
+      expect(ws.listenerCount).toBe(0);
+      expect(ws.temporaryListenerCount).toBe(0);
+      await rejected;
+    },
+  );
+
+  it("keeps SWD settings and ignores errors owned by a filter request", async () => {
+    const t = new WsTransport();
+    const job = {
+      ...makeJob("flash"),
+      chipId: "GD32H77X",
+      port: "probe",
+      swd: { python: "py", pack: "file", frequencyHz: 2_000_000 },
+    };
+    const p = t.runJob(job, [], () => {});
+    const ws = latest();
+    ws.open();
+    await flush();
+    expect(ws.lastSent).toMatchObject({ job });
+    ws.recv({ type: "error", request_id: "filter", message: "invalid regex" });
+    ws.recv({
+      type: "progress",
+      payload: { kind: "done", result: { ok: { elapsed_secs: 1 } } },
+    });
+    await p;
+    expect(ws.listenerCount).toBe(0);
+  });
+
+  it.each(["read", "erase", "authorize"] as const)(
+    "does not load a leftover file during %s",
+    async (mode) => {
+      const file = new File(["old"], "old.bin");
+      const read = vi.spyOn(file, "arrayBuffer");
+      const t = new WsTransport();
+      const p = t.runJob(makeJob(mode), [file], () => {});
+      const ws = latest();
+      ws.open();
+      await flush();
+      expect(read).not.toHaveBeenCalled();
+      expect(ws.lastSent).not.toHaveProperty("file_content");
+      if (mode === "read")
+        ws.recv({
+          type: "progress",
+          payload: { kind: "file_content", content: "AAEC" },
+        });
+      ws.recv({
+        type: "progress",
+        payload: { kind: "done", result: { ok: { elapsed_secs: 1 } } },
+      });
+      await p;
+    },
+  );
+
+  it("rejects a missing read output or malformed done without reporting success", async () => {
+    for (const result of [undefined, { ok: { elapsed_secs: 1 } }]) {
+      const t = new WsTransport(),
+        progress = vi.fn();
+      const p = t.runJob(makeJob("read"), [], progress);
+      const ws = latest();
+      ws.open();
+      await flush();
+      ws.recv({ type: "progress", payload: { kind: "done", result } });
+      await expect(p).rejects.toThrow();
+      expect(progress).not.toHaveBeenCalled();
+      expect(ws.listenerCount + ws.temporaryListenerCount).toBe(0);
+    }
+  });
+
   it("streams progress then resolves on done.ok", async () => {
     const t = new WsTransport();
     const progress: unknown[] = [];

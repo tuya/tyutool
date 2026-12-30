@@ -94,6 +94,7 @@ export async function fetchAuthFirmwareManifest(
  *  Desktop-only — returns the absolute local path. */
 export async function downloadAuthFirmware(
   entry: AuthFirmwareEntry,
+  requestId?: number,
 ): Promise<string> {
   if (!isTauriRuntime()) {
     throw new Error("download requires desktop runtime");
@@ -103,5 +104,6 @@ export async function downloadAuthFirmware(
     url: entry.url,
     sha256: entry.sha256,
     version: entry.version,
+    requestId,
   });
 }

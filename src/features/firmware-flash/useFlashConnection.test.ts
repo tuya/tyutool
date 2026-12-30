@@ -22,6 +22,7 @@ vi.mock("@/transport/ws-transport", () => ({
   wsTransport: { listPorts, deviceReset },
 }));
 
+import { i18n } from "@/i18n";
 import { isTauriRuntime } from "@/runtime";
 import { usePortManagerStore } from "@/stores/port-manager";
 import { useFlashConnection } from "./useFlashConnection";
@@ -177,6 +178,23 @@ describe("useFlashConnection", () => {
     expect(listPorts).toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalled();
     expect(selectedSerialPort.value).toBe("/dev/ttyWEB0");
+  });
+
+  it("distinguishes Web port enumeration failure from a legitimate empty scan", async () => {
+    vi.mocked(isTauriRuntime).mockReturnValue(false);
+    const { deps, appendLog } = makeDeps();
+    const c = useFlashConnection(deps);
+    listPorts.mockRejectedValueOnce(
+      Object.assign(new Error("scan failed"), { name: "PortEnumerationError" }),
+    );
+    await c.refreshDevice();
+    const message = i18n.global.t("flash.log.portsListFailed");
+    expect(c.portsRefreshError.value).toBe(message);
+    expect(appendLog).toHaveBeenCalledWith(message);
+    listPorts.mockResolvedValueOnce([]);
+    await c.refreshDevice();
+    expect(c.portsRefreshError.value).toBe("");
+    expect(c.serialPortOptions.value).toEqual([]);
   });
 
   it("web refreshDevice failure logs the WS hint and clears state", async () => {

@@ -10,7 +10,7 @@ defineOptions({ inheritAttrs: false });
 const props = defineProps<{
   portSlot: BatchSlotState;
   rowIndex?: number;
-  canRead?: boolean;
+  readDisabledReason?: string | null;
   retryDisabledReason?: string | null;
 }>();
 const emit = defineEmits<{
@@ -411,12 +411,8 @@ function showExcelError(): void {
         v-if="canRead"
         type="button"
         class="ty-btn-secondary min-h-7 px-2 py-0.5 text-xs"
-        :disabled="props.canRead === false"
-        :title="
-          props.canRead === false
-            ? t('batchFlashAuth.config.invalidCommandPrefix')
-            : t('batchFlashAuth.slot.readHint')
-        "
+        :disabled="!!readDisabledReason"
+        :title="readDisabledReason || t('batchFlashAuth.slot.readHint')"
         :aria-label="`${t('batchFlashAuth.slot.read')}: ${portSlot.port}`"
         @click="$emit('read', portSlot.port)"
       >

@@ -30,7 +30,7 @@ export interface BatchArchiveInput {
   batchStartTime: number | null;
   batchEndTime: number | null;
   currentBatchPorts: string[];
-  slots: BatchSlotState[];
+  slots: (BatchSlotState & { cancelled?: boolean })[];
   cumulativeStats: CumulativeStats;
   blockedPorts: string[];
 }
@@ -102,13 +102,14 @@ export function buildBatchArchiveSummary(
         failed: count("failed"),
         skipped: count("skipped"),
         noCode: count("no_code"),
+        cancelled: batchSlots.filter((s) => s.cancelled).length,
       },
     },
     cumulativeStats: input.cumulativeStats,
     slots: input.slots.map((s) => ({
       port: s.port,
       inBatch: batchPorts.size === 0 || batchPorts.has(s.port),
-      status: s.status,
+      status: s.cancelled ? "cancelled" : s.status,
       mac: s.mac ?? null,
       uuid: s.authUuid ?? null,
       isAuthorized: s.isAuthorized ?? null,
@@ -127,7 +128,7 @@ function csvCell(value: string): string {
 
 /** batch-slots.csv — one row per slot, openable directly in Excel. */
 export function buildSlotsCsv(
-  slots: BatchSlotState[],
+  slots: BatchArchiveInput["slots"],
   currentBatchPorts: string[],
 ): string {
   const batchPorts = new Set(currentBatchPorts);
@@ -146,7 +147,7 @@ export function buildSlotsCsv(
     [
       s.port,
       String(batchPorts.size === 0 || batchPorts.has(s.port)),
-      s.status,
+      s.cancelled ? "cancelled" : s.status,
       s.mac ?? "",
       s.authUuid ?? "",
       String(s.cancelledAfterWrite ?? false),

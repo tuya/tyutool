@@ -73,133 +73,76 @@ export function useFlashConnection(deps: FlashConnectionDeps) {
   }
 
   async function scanPorts(): Promise<void> {
-    if (isTauriRuntime()) {
-      try {
-        const ports = await serialPortDiscovery.listPorts();
-        serialPortOptions.value = ports.map((p) => {
-          const tip = tuyaDualSerialHoverTooltip(
-            p.usbVid,
-            p.usbPid,
-            p.usbInterface,
-            t,
-          );
-          const row: SerialPortDropdownOption = {
-            value: p.path,
-            label: formatSerialPortLabel(p, t),
-          };
-          if (tip) {
-            row.optionTooltip = tip;
-          }
-          return row;
-        });
-
-        // Fingerprint includes role/interface so label updates when metadata changes
-        const fingerprint = ports
-          .map((p) => `${p.path}:${p.portRole ?? ""}:${p.usbInterface ?? ""}`)
-          .join(",");
-
-        if (isPortFreeChipId(deps.selectedChipId.value)) {
-          if (!deps.selectedSerialPort.value.trim()) {
-            deps.selectedSerialPort.value = "auto";
-          }
-        } else if (ports.length > 0) {
-          const exists = ports.some(
-            (p) => p.path === deps.selectedSerialPort.value,
-          );
-          if (
-            !exists &&
-            (!deps.projectMode?.value || !deps.selectedSerialPort.value)
-          ) {
-            deps.selectedSerialPort.value = ports[0].path;
-          }
-          // Only log when the port list actually changed
-          if (fingerprint !== lastScanFingerprint) {
-            deps.appendLog(
-              t("flash.log.portsFound", {
-                list: serialPortOptions.value
-                  .map((x: SerialPortDropdownOption) => x.label)
-                  .join(locale.value === "zh-CN" ? "、" : ", "),
-              }),
-            );
-          }
-        } else {
-          if (!deps.projectMode?.value) deps.selectedSerialPort.value = "";
-          deps.connected.value = false;
-          if (fingerprint !== lastScanFingerprint) {
-            deps.appendLog(t("flash.log.noPortsFound"));
-          }
+    const desktop = isTauriRuntime();
+    try {
+      const ports = await serialPortDiscovery.listPorts();
+      serialPortOptions.value = ports.map((p) => {
+        const tip = tuyaDualSerialHoverTooltip(
+          p.usbVid,
+          p.usbPid,
+          p.usbInterface,
+          t,
+        );
+        const row: SerialPortDropdownOption = {
+          value: p.path,
+          label: formatSerialPortLabel(p, t),
+        };
+        if (tip) {
+          row.optionTooltip = tip;
         }
-        lastScanFingerprint = fingerprint;
-      } catch {
-        portsRefreshError.value = t("flash.log.portsListFailed");
-        deps.appendLog(t("flash.log.portsListFailed"));
-        serialPortOptions.value = [];
+        return row;
+      });
+
+      // Fingerprint includes role/interface so label updates when metadata changes
+      const fingerprint = ports
+        .map((p) => `${p.path}:${p.portRole ?? ""}:${p.usbInterface ?? ""}`)
+        .join(",");
+
+      if (isPortFreeChipId(deps.selectedChipId.value)) {
+        if (!deps.selectedSerialPort.value.trim()) {
+          deps.selectedSerialPort.value = "auto";
+        }
+      } else if (ports.length > 0) {
+        const exists = ports.some(
+          (p) => p.path === deps.selectedSerialPort.value,
+        );
+        if (
+          !exists &&
+          (!deps.projectMode?.value || !deps.selectedSerialPort.value)
+        ) {
+          deps.selectedSerialPort.value = ports[0].path;
+        }
+        // Only log when the port list actually changed
+        if (fingerprint !== lastScanFingerprint) {
+          deps.appendLog(
+            t("flash.log.portsFound", {
+              list: serialPortOptions.value
+                .map((x: SerialPortDropdownOption) => x.label)
+                .join(locale.value === "zh-CN" ? "、" : ", "),
+            }),
+          );
+        }
+      } else {
         if (!deps.projectMode?.value) deps.selectedSerialPort.value = "";
         deps.connected.value = false;
-        lastScanFingerprint = undefined;
-      }
-    } else {
-      // Web mode: ask the local serve process for ports
-      try {
-        const ports = await serialPortDiscovery.listPorts();
-        serialPortOptions.value = ports.map((p) => {
-          const tip = tuyaDualSerialHoverTooltip(
-            p.usbVid,
-            p.usbPid,
-            p.usbInterface,
-            t,
-          );
-          const row: SerialPortDropdownOption = {
-            value: p.path,
-            label: formatSerialPortLabel(p, t),
-          };
-          if (tip) {
-            row.optionTooltip = tip;
-          }
-          return row;
-        });
-        const fingerprint = ports
-          .map((p) => `${p.path}:${p.portRole ?? ""}:${p.usbInterface ?? ""}`)
-          .join(",");
-        if (isPortFreeChipId(deps.selectedChipId.value)) {
-          if (!deps.selectedSerialPort.value.trim()) {
-            deps.selectedSerialPort.value = "auto";
-          }
-        } else if (ports.length > 0) {
-          const exists = ports.some(
-            (p) => p.path === deps.selectedSerialPort.value,
-          );
-          if (
-            !exists &&
-            (!deps.projectMode?.value || !deps.selectedSerialPort.value)
-          )
-            deps.selectedSerialPort.value = ports[0].path;
-          if (fingerprint !== lastScanFingerprint) {
-            deps.appendLog(
-              t("flash.log.portsFound", {
-                list: serialPortOptions.value
-                  .map((x: SerialPortDropdownOption) => x.label)
-                  .join(locale.value === "zh-CN" ? "、" : ", "),
-              }),
-            );
-          }
-        } else {
-          if (!deps.projectMode?.value) deps.selectedSerialPort.value = "";
-          deps.connected.value = false;
-          if (fingerprint !== lastScanFingerprint) {
-            deps.appendLog(t("flash.log.noPortsFound"));
-            deps.appendLog(t("flash.log.noPortsFoundWebServeHint"));
-          }
+        if (fingerprint !== lastScanFingerprint) {
+          deps.appendLog(t("flash.log.noPortsFound"));
+          if (!desktop) deps.appendLog(t("flash.log.noPortsFoundWebServeHint"));
         }
-        lastScanFingerprint = fingerprint;
-      } catch {
-        portsRefreshError.value = t("flash.log.wsConnectFailed");
-        deps.appendLog(t("flash.log.wsConnectFailed"));
-        serialPortOptions.value = [];
-        if (!deps.projectMode?.value) deps.selectedSerialPort.value = "";
-        deps.connected.value = false;
-        lastScanFingerprint = undefined;
       }
+      lastScanFingerprint = fingerprint;
+    } catch (error) {
+      const enumerationFailed =
+        desktop ||
+        (error instanceof Error && error.name === "PortEnumerationError");
+      portsRefreshError.value = enumerationFailed
+        ? t("flash.log.portsListFailed")
+        : t("flash.log.wsConnectFailed");
+      deps.appendLog(portsRefreshError.value);
+      serialPortOptions.value = [];
+      if (!deps.projectMode?.value) deps.selectedSerialPort.value = "";
+      deps.connected.value = false;
+      lastScanFingerprint = undefined;
     }
   }
 

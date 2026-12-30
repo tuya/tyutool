@@ -334,7 +334,6 @@ pub(crate) async fn update_install(state: State<'_, UpdateState>) -> Result<(), 
     }
 }
 
-/// Hex-encoded SHA-256 of the given bytes (lowercase).
 /// Derive a path-safe cache filename for an auth-firmware version.
 /// Any character outside [A-Za-z0-9._-] is replaced with '_' to prevent traversal.
 fn auth_firmware_filename(version: &str) -> String {
@@ -351,6 +350,49 @@ fn auth_firmware_filename(version: &str) -> String {
     format!("auth-fw-{}.bin", safe)
 }
 
+// Different chips can ship the same version. A late download must not
+// replace the bytes already selected for another chip.
+fn auth_firmware_cache_path(
+    dir: &std::path::Path,
+    version: &str,
+    expected: &str,
+) -> Result<std::path::PathBuf, String> {
+    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Invalid firmware SHA-256".into());
+    }
+    Ok(dir.join(expected).join(auth_firmware_filename(version)))
+}
+
+// A second request for the same file may still be finishing when the
+// first one starts flashing. Never truncate a file that is ready to use.
+fn publish_auth_firmware(dest: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let dir = dest.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    std::fs::create_dir_all(dir)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    file.write_all(bytes)?;
+    file.persist(dest)?;
+    Ok(())
+}
+
+fn reuse_auth_firmware(
+    dest: &std::path::Path,
+    legacy: &std::path::Path,
+    expected: &str,
+) -> std::io::Result<bool> {
+    if std::fs::read(dest).is_ok_and(|bytes| sha256_hex(&bytes) == expected) {
+        return Ok(true);
+    }
+    // Import a verified version-only cache entry without changing that file.
+    if let Ok(bytes) = std::fs::read(legacy) {
+        if sha256_hex(&bytes) == expected {
+            publish_auth_firmware(dest, &bytes)?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Download an authorization firmware binary to the app cache dir, verifying its
 /// SHA-256. Idempotent: if a cached file with the matching hash already exists,
 /// it is reused without re-downloading. Returns the absolute local path.
@@ -360,6 +402,7 @@ pub(crate) async fn download_auth_firmware(
     url: String,
     sha256: String,
     version: String,
+    request_id: Option<u64>,
 ) -> Result<String, String> {
     log::info!(
         "[AuthFw] download_auth_firmware: version={}, url={}",
@@ -372,18 +415,12 @@ pub(crate) async fn download_auth_firmware(
         .app_cache_dir()
         .map_err(|e| e.to_string())?
         .join("auth-firmware");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let dest = dir.join(auth_firmware_filename(&version));
     let expected = sha256.to_lowercase();
-
-    // Idempotent cache hit: reuse existing file when its hash matches.
-    if dest.exists() {
-        if let Ok(existing) = std::fs::read(&dest) {
-            if sha256_hex(&existing) == expected {
-                log::info!("[AuthFw] cache hit: {}", dest.display());
-                return Ok(dest.to_string_lossy().into_owned());
-            }
-        }
+    let dest = auth_firmware_cache_path(&dir, &version, &expected)?;
+    let legacy = dir.join(auth_firmware_filename(&version));
+    if reuse_auth_firmware(&dest, &legacy, &expected).map_err(|e| e.to_string())? {
+        log::info!("[AuthFw] cache hit: {}", dest.display());
+        return Ok(dest.to_string_lossy().into_owned());
     }
 
     let download_start = std::time::Instant::now();
@@ -434,6 +471,7 @@ pub(crate) async fn download_auth_firmware(
             let _ = app.emit(
                 "auth-firmware-download-progress",
                 serde_json::json!({
+                    "requestId": request_id,
                     "bytesDone": bytes_vec.len(),
                     "bytesTotal": total
                 }),
@@ -453,7 +491,7 @@ pub(crate) async fn download_auth_firmware(
             expected, actual
         ));
     }
-    std::fs::write(&dest, &bytes_vec).map_err(|e| e.to_string())?;
+    publish_auth_firmware(&dest, &bytes_vec).map_err(|e| e.to_string())?;
     log::info!(
         "[AuthFw] downloaded {} bytes -> {} ({:.1}s)",
         bytes_vec.len(),
@@ -501,6 +539,40 @@ mod auth_firmware_tests {
             sha256_hex(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn same_version_downloads_keep_the_selected_bytes() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let path =
+            |bytes: &[u8]| super::auth_firmware_cache_path(dir.path(), "1.0.0", &sha256_hex(bytes));
+        let first = path(b"chip A")?;
+        let selected = path(b"chip B")?;
+        super::publish_auth_firmware(&selected, b"chip B")?;
+        // A previous chip's download finishes after the selected one.
+        super::publish_auth_firmware(&first, b"chip A")?;
+        assert_eq!(std::fs::read(&selected)?, b"chip B");
+        assert_eq!(path(b"chip B")?, selected);
+        Ok(())
+    }
+
+    #[test]
+    fn version_only_cache_is_imported_only_for_matching_bytes(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let expected = sha256_hex(b"chip B");
+        let legacy = dir.path().join(auth_firmware_filename("1.0.0"));
+        let dest = super::auth_firmware_cache_path(dir.path(), "1.0.0", &expected)?;
+        std::fs::write(&legacy, b"chip A")?;
+        assert!(!super::reuse_auth_firmware(&dest, &legacy, &expected)?);
+        assert!(!dest.exists());
+        std::fs::write(&legacy, b"chip B")?;
+        assert!(super::reuse_auth_firmware(&dest, &legacy, &expected)?);
+        std::fs::write(&legacy, b"chip A")?;
+        assert!(super::reuse_auth_firmware(&dest, &legacy, &expected)?);
+        assert_eq!(std::fs::read(&dest)?, b"chip B");
+        assert!(super::auth_firmware_cache_path(dir.path(), "1.0.0", "invalid").is_err());
+        Ok(())
     }
 
     #[test]
