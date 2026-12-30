@@ -1592,6 +1592,8 @@ pub(super) fn probe_usb(wait: Duration) -> Result<JieliDeviceInfo, FlashError> {
     let cancel = AtomicBool::new(false);
     let mut transport = JlScsiTransport::open_probe_only(wait, &cancel)?;
 
+    // Windows owns the USB handle through Drop, so keep the transport intact.
+    let usb_node = Some(transport.node_path.clone());
     let application =
         transport.product.contains("UDISK") || transport.product.contains("Application Mode");
     if application || transport.is_uboot {
@@ -1601,8 +1603,8 @@ pub(super) fn probe_usb(wait: Duration) -> Result<JieliDeviceInfo, FlashError> {
             } else {
                 JieliDeviceMode::UsbBootloader
             },
-            chip_model: transport.product,
-            usb_node: Some(transport.node_path),
+            chip_model: transport.product.clone(),
+            usb_node,
             flash_uuid: None,
         });
     }
@@ -1654,7 +1656,7 @@ pub(super) fn probe_usb(wait: Duration) -> Result<JieliDeviceInfo, FlashError> {
             JieliDeviceMode::Usb
         },
         chip_model: chip_name,
-        usb_node: Some(transport.node_path),
+        usb_node,
         flash_uuid,
     })
 }
