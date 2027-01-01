@@ -21,7 +21,7 @@ tyutool-serve = { path = "../tyutool-serve" }
 reqwest = { version = "0.12", features = ["rustls-tls", "blocking", "json"], default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = { version = "0.10", features = [] }
+sha2 = { version = "0.11", features = [] }
 hex = "0.4"
 self-replace = "1"
 flate2 = "1"
