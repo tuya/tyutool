@@ -109,7 +109,7 @@ rust_xlsxwriter = { version = "0.105", optional = true }
 libc = { version = "0.2", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.61", optional = true, features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Foundation"] }
+windows-sys = { version = "0.101", optional = true, features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Foundation"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation-sys = { version = "0.8", optional = true }
